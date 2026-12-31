@@ -52,8 +52,17 @@ export default function App() {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   
+  const normalizeApiUrl = (value: string) => value.trim().replace(/\/+$/, '');
+  const defaultApiUrl = () => {
+    const envUrl = import.meta.env.VITE_API_URL;
+    if (envUrl) return normalizeApiUrl(envUrl);
+    if (typeof window !== 'undefined' && !window.location.hostname.includes('localhost')) {
+      return 'https://lumi-backend-gd4y.onrender.com';
+    }
+    return 'http://localhost:8080';
+  };
   const [apiUrl, setApiUrl] = useState(
-    localStorage.getItem('lumi_api_url') || import.meta.env.VITE_API_URL || 'http://localhost:8080'
+    normalizeApiUrl(localStorage.getItem('lumi_api_url') || defaultApiUrl())
   );
   const [isCloudConnected, setIsCloudConnected] = useState(false);
   const [isLoadingReminders, setIsLoadingReminders] = useState(true);
@@ -303,12 +312,12 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Status da Nuvem */}
+        {/* Status da nuvem */}
         <div className="border-t border-white/[0.06] pt-4 space-y-3">
           <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/[0.02] border border-white/[0.04] text-[11px]">
             <Cloud className={`w-3.5 h-3.5 ${isCloudConnected ? 'text-emerald-400 animate-pulse' : 'text-amber-400'}`} />
             <span className="text-gray-300 font-medium truncate">
-              {isCloudConnected ? 'Servidor Sincronizado' : 'Offline / Verifique URL'}
+              {isCloudConnected ? 'Servidor sincronizado' : 'Offline / verifique a URL'}
             </span>
           </div>
 
@@ -344,7 +353,7 @@ export default function App() {
               onClick={() => setIsModalOpen(true)}
               className="px-4 py-2 rounded-xl bg-[#792BFF] hover:bg-[#6822df] text-white font-medium text-xs flex items-center gap-2 shadow-md shadow-[#792BFF]/20 transition-all transform active:scale-95"
             >
-              <Plus className="w-3.5 h-3.5" /> Criar Lembrete
+              <Plus className="w-3.5 h-3.5" /> Novo lembrete
             </button>
           </div>
         </header>
@@ -402,7 +411,7 @@ export default function App() {
                 <div className="bg-[#0b0b1a] p-6 rounded-2xl border border-white/[0.06] flex flex-col justify-between shadow-xl">
                   <div>
                     <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">Lembretes na Nuvem</h3>
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">Lembretes na nuvem</h3>
                       <button onClick={() => changeTab('calendario')} className="text-xs text-[#792BFF] hover:underline font-medium">Ver todos</button>
                     </div>
 
@@ -410,7 +419,7 @@ export default function App() {
                       {isLoadingReminders ? (
                         <p className="text-xs text-gray-500 italic py-6 text-center">Carregando lembretes...</p>
                       ) : reminders.length === 0 ? (
-                        <p className="text-xs text-gray-500 italic py-6 text-center">Nenhum lembrete na nuvem ainda.</p>
+                        <p className="text-xs text-gray-500 italic py-6 text-center">Nenhum lembrete salvo ainda.</p>
                       ) : (
                         reminders.map(r => (
                           <div key={r.id} className="p-3 rounded-xl bg-[#792BFF]/10 border border-[#792BFF]/30 flex items-center justify-between">
@@ -491,7 +500,7 @@ export default function App() {
                   <div className="p-3.5 rounded-xl bg-[#792BFF]/10 border border-[#792BFF]/30 flex items-center justify-between">
                     <div>
                       <h4 className="text-xs font-semibold text-white">Sincronização Ativa</h4>
-                      <p className="text-[10px] text-purple-300">PC, Android e Notion integrados.</p>
+                      <p className="text-[10px] text-purple-300">PC, web e celular (PWA) com a mesma API.</p>
                     </div>
                     <Award className="w-6 h-6 text-amber-400" />
                   </div>
@@ -523,8 +532,8 @@ export default function App() {
             <div className="space-y-6 max-w-7xl mx-auto animate-fadeIn">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-xl font-bold text-white">Lista de Tarefas</h2>
-                  <p className="text-xs text-gray-400">Gerencie demandas da nuvem</p>
+                  <h2 className="text-xl font-bold text-white">Lista de tarefas</h2>
+                  <p className="text-xs text-gray-400">Gerencie seus lembretes sincronizados</p>
                 </div>
                 <button onClick={() => setIsModalOpen(true)} className="px-4 py-2 rounded-xl bg-[#792BFF] text-white text-xs font-medium">
                   + Adicionar Tarefa
@@ -538,9 +547,9 @@ export default function App() {
                   </div>
                 )}
                 {isLoadingReminders ? (
-                  <p className="text-xs text-gray-500 italic py-8 text-center">Carregando tarefas...</p>
+                  <p className="text-xs text-gray-500 italic py-8 text-center">Carregando lembretes...</p>
                 ) : reminders.length === 0 ? (
-                  <p className="text-xs text-gray-500 italic py-8 text-center">Nenhuma tarefa na nuvem.</p>
+                  <p className="text-xs text-gray-500 italic py-8 text-center">Nenhum lembrete na nuvem.</p>
                 ) : (
                   reminders.map(r => (
                     <div key={r.id} className="p-3.5 rounded-xl bg-[#0e0e22]/60 border border-white/[0.04] flex items-center justify-between">
@@ -568,7 +577,7 @@ export default function App() {
 
           {activeTab === 'projetos' && (
             <div className="space-y-6 max-w-7xl mx-auto animate-fadeIn">
-              <h2 className="text-xl font-bold text-white">Meus Projetos</h2>
+              <h2 className="text-xl font-bold text-white">Meus projetos</h2>
               <div className="grid grid-cols-2 gap-6">
                 {projects.map(p => (
                   <div key={p.id} className="bg-[#0b0b1a] p-6 rounded-2xl border border-white/[0.06] space-y-3">
@@ -588,11 +597,11 @@ export default function App() {
 
           {activeTab === 'metas' && (
             <div className="space-y-6 max-w-7xl mx-auto animate-fadeIn">
-              <h2 className="text-xl font-bold text-white">Metas Pessoais</h2>
+              <h2 className="text-xl font-bold text-white">Metas pessoais</h2>
               <div className="bg-[#0b0b1a] p-12 rounded-2xl border border-white/[0.06] text-center">
                 <Target className="w-10 h-10 text-[#792BFF] mx-auto mb-3" />
                 <h3 className="text-sm font-bold text-white">Nenhuma meta definida</h3>
-                <p className="text-xs text-gray-400 mt-1">Acompanhe objetivos de longo prazo.</p>
+                <p className="text-xs text-gray-400 mt-1">Acompanhe objetivos de longo prazo (em breve).</p>
               </div>
             </div>
           )}
@@ -613,7 +622,7 @@ export default function App() {
               <h2 className="text-xl font-bold text-white">Configurações de Nuvem</h2>
               <div className="bg-[#0b0b1a] p-6 rounded-2xl border border-white/[0.06] space-y-4">
                 <div>
-                  <label className="text-xs text-gray-400 font-medium block mb-1.5">URL do Servidor Backend (API Nuvem)</label>
+                  <label className="text-xs text-gray-400 font-medium block mb-1.5">URL do backend (API Lumi)</label>
                   <div className="flex gap-2">
                     <input 
                       type="text" 
@@ -639,7 +648,7 @@ export default function App() {
 
                                 <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#0e0e22]/50 border border-white/[0.04]">
                   <div>
-                    <h4 className="text-xs font-semibold text-white">Sincroniza??o Notion</h4>
+                    <h4 className="text-xs font-semibold text-white">Sincroniza?o Notion</h4>
                     <p className="text-[10px] text-gray-400">{notionStatus?.message || 'Requer NOTION_API_TOKEN e NOTION_DATABASE_ID no backend.'}</p>
                   </div>
                   <span className={`text-[11px] px-2.5 py-1 rounded-lg font-medium ${notionStatus?.configured ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-300'}`}>
@@ -659,7 +668,7 @@ export default function App() {
           <div className="bg-[#0b0b1a] border border-white/[0.08] p-6 rounded-2xl w-[380px] shadow-2xl animate-scaleUp">
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#792BFF]" /> Novo Lembrete (Nuvem)
+                <Sparkles className="w-4 h-4 text-[#792BFF]" /> Novo lembrete
               </h3>
               <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -743,7 +752,7 @@ export default function App() {
                   disabled={isSaving}
                   className="flex-1 py-2.5 rounded-xl bg-[#792BFF] text-white font-medium text-xs hover:bg-[#6822df] shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  {isSaving ? 'Salvando...' : 'Salvar na Nuvem'}
+                  {isSaving ? 'Salvando...' : 'Salvar lembrete'}
                 </button>
               </div>
             </form>
