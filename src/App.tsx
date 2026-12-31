@@ -61,6 +61,8 @@ export default function App() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusKind, setStatusKind] = useState<'ok' | 'error' | 'info'>('info');
 
+  const [notionStatus, setNotionStatus] = useState<{ configured: boolean; message: string } | null>(null);
+
   // Form state
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -96,7 +98,18 @@ export default function App() {
     return () => clearTimeout(timer);
   }, []);
 
-﻿  const fetchReminders = async (silent = false) => {
+﻿  const fetchNotionStatus = async () => {
+    try {
+      const response = await fetch(`${apiUrl}/api/integrations/notion/status`);
+      if (!response.ok) return;
+      const data = await response.json();
+      setNotionStatus({ configured: !!data.configured, message: String(data.message || '') });
+    } catch {
+      // endpoint opcional (compatibilidade com backend antigo)
+    }
+  };
+
+  const fetchReminders = async (silent = false) => {
     if (!silent) setIsLoadingReminders(true);
     try {
       const response = await fetch(`${apiUrl}/api/reminders`);
@@ -108,6 +121,7 @@ export default function App() {
       setIsCloudConnected(true);
       setStatusKind('ok');
       setStatusMessage(silent ? null : 'Sincronizado com o servidor.');
+      void fetchNotionStatus();
     } catch (error) {
       console.error('Erro ao buscar lembretes:', error);
       setIsCloudConnected(false);
@@ -623,12 +637,14 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#0e0e22]/50 border border-white/[0.04]">
+                                <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#0e0e22]/50 border border-white/[0.04]">
                   <div>
-                    <h4 className="text-xs font-semibold text-white">Sincronização Notion</h4>
-                    <p className="text-[10px] text-gray-400">Ativa no backend</p>
+                    <h4 className="text-xs font-semibold text-white">Sincroniza??o Notion</h4>
+                    <p className="text-[10px] text-gray-400">{notionStatus?.message || 'Requer NOTION_API_TOKEN e NOTION_DATABASE_ID no backend.'}</p>
                   </div>
-                  <span className="text-[11px] bg-emerald-500/20 text-emerald-400 px-2.5 py-1 rounded-lg font-medium">Pronto</span>
+                  <span className={`text-[11px] px-2.5 py-1 rounded-lg font-medium ${notionStatus?.configured ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-300'}`}>
+                    {notionStatus?.configured ? 'Configurado' : 'Pendente'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -651,11 +667,6 @@ export default function App() {
             </div>
 
             <form onSubmit={handleCreateReminder} className="space-y-3.5">
-              {statusMessage && (
-                <div className={`text-[11px] px-3 py-2 rounded-lg border ${statusKind === 'error' ? 'bg-red-500/10 border-red-500/30 text-red-300' : statusKind === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-white/5 border-white/10 text-gray-300'}`}>
-                  {statusMessage}
-                </div>
-              )}
               {statusMessage && (
                 <div className={`text-[11px] px-3 py-2 rounded-lg border ${statusKind === 'error' ? 'bg-red-500/10 border-red-500/30 text-red-300' : statusKind === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-white/5 border-white/10 text-gray-300'}`}>
                   {statusMessage}
