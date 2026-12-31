@@ -1,0 +1,15 @@
+{
+  "name": "lumi",
+  "short_name": "Lumi",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080817",
+  "theme_color": "#792BFF",
+  "icons": [
+    {
+      "src": "/vite.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
+    }
+  ]
+}
