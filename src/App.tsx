@@ -53,14 +53,19 @@ export default function App() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   
   const [apiUrl, setApiUrl] = useState(
-    localStorage.getItem('lumi_api_url') || 'http://localhost:8080'
+    localStorage.getItem('lumi_api_url') || import.meta.env.VITE_API_URL || 'http://localhost:8080'
   );
   const [isCloudConnected, setIsCloudConnected] = useState(false);
+  const [isLoadingReminders, setIsLoadingReminders] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusKind, setStatusKind] = useState<'ok' | 'error' | 'info'>('info');
 
   // Form state
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [reminderTime, setReminderTime] = useState('');
+  const [reminderDate, setReminderDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [reminderTime, setReminderTime] = useState('09:00');
   const [category, setCategory] = useState('Estudos');
 
   const [projects] = useState<Project[]>([
@@ -91,37 +96,59 @@ export default function App() {
     return () => clearTimeout(timer);
   }, []);
 
-  const fetchReminders = async () => {
+﻿  const fetchReminders = async (silent = false) => {
+    if (!silent) setIsLoadingReminders(true);
     try {
       const response = await fetch(`${apiUrl}/api/reminders`);
-      if (response.ok) {
-        const data = await response.json();
-        setReminders(data);
-        setIsCloudConnected(true);
-      } else {
-        setIsCloudConnected(false);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
       }
-    } catch {
+      const data = await response.json();
+      setReminders(Array.isArray(data) ? data : []);
+      setIsCloudConnected(true);
+      setStatusKind('ok');
+      setStatusMessage(silent ? null : 'Sincronizado com o servidor.');
+    } catch (error) {
+      console.error('Erro ao buscar lembretes:', error);
       setIsCloudConnected(false);
+      setStatusKind('error');
+      setStatusMessage('Não foi possível conectar ao servidor. Verifique a URL da API.');
+    } finally {
+      if (!silent) setIsLoadingReminders(false);
     }
   };
 
   useEffect(() => {
     fetchReminders();
-    const interval = setInterval(fetchReminders, 4000);
+    const interval = setInterval(() => fetchReminders(true), 15000);
     return () => clearInterval(interval);
   }, [apiUrl]);
 
   const handleCreateReminder = async (e: React.FormEvent) => {
     e.preventDefault();
+    setStatusMessage(null);
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      setStatusKind('error');
+      setStatusMessage('O título é obrigatório.');
+      return;
+    }
+    if (!reminderDate || !reminderTime) {
+      setStatusKind('error');
+      setStatusMessage('Data e horário são obrigatórios.');
+      return;
+    }
+
+    const reminderDateTime = `${reminderDate}T${reminderTime}:00`;
     const newReminder = {
-      title,
-      description,
-      reminderTime: reminderTime ? `${reminderTime}:00` : "2026-12-31T10:00:00",
+      title: trimmedTitle,
+      description: description.trim(),
+      reminderTime: reminderDateTime,
       completed: false,
-      createdBy: 'lumi-cloud-sync'
+      createdBy: 'lumi-web'
     };
 
+    setIsSaving(true);
     try {
       const response = await fetch(`${apiUrl}/api/reminders`, {
         method: 'POST',
@@ -129,30 +156,72 @@ export default function App() {
         body: JSON.stringify(newReminder)
       });
 
-      if (response.ok) {
-        setTitle('');
-        setDescription('');
-        setReminderTime('');
-        setIsModalOpen(false);
-        fetchReminders();
+      if (!response.ok) {
+        const msg = await response.text();
+        throw new Error(msg || `HTTP ${response.status}`);
       }
-    } catch {
-      alert('Erro ao conectar com o servidor na nuvem.');
+
+      await response.json();
+      setTitle('');
+      setDescription('');
+      setReminderDate(new Date().toISOString().slice(0, 10));
+      setReminderTime('09:00');
+      setIsModalOpen(false);
+      setStatusKind('ok');
+      setStatusMessage('Lembrete salvo no servidor.');
+      await fetchReminders(true);
+    } catch (error) {
+      console.error('Erro ao criar lembrete:', error);
+      setStatusKind('error');
+      setStatusMessage('Falha ao salvar no servidor. Nada foi marcado como salvo.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
   const handleDelete = async (id?: number) => {
     if (!id) return;
+    const previous = reminders;
+    setReminders(prev => prev.filter(r => r.id !== id));
     try {
-      await fetch(`${apiUrl}/api/reminders/${id}`, { method: 'DELETE' });
-      fetchReminders();
+      const response = await fetch(`${apiUrl}/api/reminders/${id}`, { method: 'DELETE' });
+      if (!response.ok && response.status !== 204) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      setStatusKind('ok');
+      setStatusMessage('Lembrete removido.');
     } catch (error) {
       console.error('Erro ao deletar:', error);
+      setReminders(previous);
+      setStatusKind('error');
+      setStatusMessage('Não foi possível remover no servidor. A lista foi restaurada.');
     }
   };
 
-  const toggleComplete = (id?: number) => {
-    setReminders(prev => prev.map(r => r.id === id ? { ...r, completed: !r.completed } : r));
+  const toggleComplete = async (id?: number) => {
+    if (!id) return;
+    const current = reminders.find(r => r.id === id);
+    if (!current) return;
+    const nextCompleted = !current.completed;
+
+    setReminders(prev => prev.map(r => r.id === id ? { ...r, completed: nextCompleted } : r));
+    try {
+      const response = await fetch(`${apiUrl}/api/reminders/${id}/complete`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ completed: nextCompleted })
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const updated = await response.json();
+      setReminders(prev => prev.map(r => r.id === id ? { ...r, ...updated } : r));
+    } catch (error) {
+      console.error('Erro ao atualizar lembrete:', error);
+      setReminders(prev => prev.map(r => r.id === id ? { ...r, completed: !nextCompleted } : r));
+      setStatusKind('error');
+      setStatusMessage('Não foi possível atualizar no servidor.');
+    }
   };
 
   if (loading) {
@@ -324,7 +393,9 @@ export default function App() {
                     </div>
 
                     <div className="space-y-2.5">
-                      {reminders.length === 0 ? (
+                      {isLoadingReminders ? (
+                        <p className="text-xs text-gray-500 italic py-6 text-center">Carregando lembretes...</p>
+                      ) : reminders.length === 0 ? (
                         <p className="text-xs text-gray-500 italic py-6 text-center">Nenhum lembrete na nuvem ainda.</p>
                       ) : (
                         reminders.map(r => (
@@ -333,7 +404,7 @@ export default function App() {
                               <div className="w-2 h-2 rounded-full bg-[#792BFF] animate-pulse" />
                               <div>
                                 <h4 className="text-xs font-semibold text-white">{r.title}</h4>
-                                <p className="text-[10px] text-purple-300">{r.description || 'Sincronizado'}</p>
+                                <p className="text-[10px] text-purple-300">{r.description || 'Sincronizado'}{r.reminderTime ? ` · ${new Date(r.reminderTime).toLocaleString('pt-BR')}` : ''}</p>
                               </div>
                             </div>
                             <button onClick={() => handleDelete(r.id)} className="text-gray-500 hover:text-red-400">
@@ -447,7 +518,14 @@ export default function App() {
               </div>
 
               <div className="bg-[#0b0b1a] p-6 rounded-2xl border border-white/[0.06] space-y-2.5">
-                {reminders.length === 0 ? (
+                {statusMessage && (
+                  <div className={`text-[11px] px-3 py-2 rounded-lg border ${statusKind === 'error' ? 'bg-red-500/10 border-red-500/30 text-red-300' : statusKind === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-white/5 border-white/10 text-gray-300'}`}>
+                    {statusMessage}
+                  </div>
+                )}
+                {isLoadingReminders ? (
+                  <p className="text-xs text-gray-500 italic py-8 text-center">Carregando tarefas...</p>
+                ) : reminders.length === 0 ? (
                   <p className="text-xs text-gray-500 italic py-8 text-center">Nenhuma tarefa na nuvem.</p>
                 ) : (
                   reminders.map(r => (
@@ -539,7 +617,10 @@ export default function App() {
                       Testar
                     </button>
                   </div>
-                  <p className="text-[10px] text-gray-500 mt-1">Insira a URL pública fornecida pelo Render/Railway após o deploy para conectar seu PC e Celular.</p>
+                  <p className="text-[10px] text-gray-500 mt-1">Insira a URL pública do backend (Render). Ex.: https://seu-backend.onrender.com</p>
+                  {statusMessage && (
+                    <p className={`text-[10px] mt-2 ${statusKind === 'error' ? 'text-red-300' : statusKind === 'ok' ? 'text-emerald-300' : 'text-gray-400'}`}>{statusMessage}</p>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#0e0e22]/50 border border-white/[0.04]">
@@ -570,6 +651,16 @@ export default function App() {
             </div>
 
             <form onSubmit={handleCreateReminder} className="space-y-3.5">
+              {statusMessage && (
+                <div className={`text-[11px] px-3 py-2 rounded-lg border ${statusKind === 'error' ? 'bg-red-500/10 border-red-500/30 text-red-300' : statusKind === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-white/5 border-white/10 text-gray-300'}`}>
+                  {statusMessage}
+                </div>
+              )}
+              {statusMessage && (
+                <div className={`text-[11px] px-3 py-2 rounded-lg border ${statusKind === 'error' ? 'bg-red-500/10 border-red-500/30 text-red-300' : statusKind === 'ok' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-white/5 border-white/10 text-gray-300'}`}>
+                  {statusMessage}
+                </div>
+              )}
               <div>
                 <label className="text-[11px] text-gray-400 font-medium block mb-1">Título</label>
                 <input 
@@ -587,7 +678,8 @@ export default function App() {
                   <label className="text-[11px] text-gray-400 font-medium block mb-1">Data</label>
                   <input 
                     type="date" 
-                    defaultValue="2025-09-17"
+                    value={reminderDate}
+                    onChange={e => setReminderDate(e.target.value)}
                     className="w-full bg-[#0e0e22] border border-white/[0.06] rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none focus:border-[#792BFF]"
                   />
                 </div>
@@ -595,7 +687,8 @@ export default function App() {
                   <label className="text-xs text-gray-400 font-medium block mb-1">Horário</label>
                   <input 
                     type="time" 
-                    defaultValue="14:00"
+                    value={reminderTime}
+                    onChange={e => setReminderTime(e.target.value)}
                     className="w-full bg-[#0e0e22] border border-white/[0.06] rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none focus:border-[#792BFF]"
                   />
                 </div>
@@ -636,9 +729,10 @@ export default function App() {
                 </button>
                 <button 
                   type="submit" 
-                  className="flex-1 py-2.5 rounded-xl bg-[#792BFF] text-white font-medium text-xs hover:bg-[#6822df] shadow-sm"
+                  disabled={isSaving}
+                  className="flex-1 py-2.5 rounded-xl bg-[#792BFF] text-white font-medium text-xs hover:bg-[#6822df] shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  Salvar na Nuvem
+                  {isSaving ? 'Salvando...' : 'Salvar na Nuvem'}
                 </button>
               </div>
             </form>
