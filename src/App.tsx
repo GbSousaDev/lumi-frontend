@@ -13,8 +13,8 @@ interface AuthResponse { token: string; user: AuthUser; }
 const VALID_TABS = ['inicio','calendario','tarefas','projetos','metas','estatisticas','configuracoes'] as const;
 type TabId = (typeof VALID_TABS)[number];
 const COLOR_OPTIONS = ['#3B82F6','#792BFF','#22C55E','#F97316','#EC4899','#EAB308','#14B8A6','#EF4444'];
-const CATEGORIES = ['Estudos','Treino','Trabalho','Vida Pessoal','Sa?de','Igreja','Outro'];
-const CATEGORY_COLORS: Record<string,string> = { 'Estudos':'#3B82F6','Treino':'#22C55E','Trabalho':'#6366F1','Vida Pessoal':'#F59E0B','Sa?de':'#14B8A6','Igreja':'#EC4899','Outro':'#792BFF' };
+const CATEGORIES = ['Estudos','Treino','Trabalho','Vida Pessoal','Saúde','Igreja','Outro'];
+const CATEGORY_COLORS: Record<string,string> = { 'Estudos':'#3B82F6','Treino':'#22C55E','Trabalho':'#6366F1','Vida Pessoal':'#F59E0B','Saúde':'#14B8A6','Igreja':'#EC4899','Outro':'#792BFF' };
 
 function getTabFromHash(): TabId { const h = window.location.hash.replace('#',''); return (VALID_TABS.includes(h as TabId) ? h : 'inicio') as TabId; }
 function normalizeApiUrl(v: string) { return v.trim().replace(/\/+$/, ''); }
@@ -97,7 +97,7 @@ export default function App(){
   const changeTab = (tabId:TabId)=>{ setActiveTab(tabId); window.location.hash = tabId; setMobileNavOpen(false); };
   const setStatus = (kind:'ok'|'error'|'info', message:string|null)=>{ setStatusKind(kind); setStatusMessage(message); };
   const saveSession = (nextToken:string,nextUser:AuthUser)=>{ localStorage.setItem('lumi_token',nextToken); localStorage.setItem('lumi_user',JSON.stringify(nextUser)); setToken(nextToken); setUser(nextUser); };
-  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setIsCloudConnected(false); setStatus('info','Voc? saiu da conta.'); };
+  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
 
   const fetchNotionStatus = async ()=>{ try{ const r=await fetch(`${normalizeApiUrl(apiUrl)}/api/integrations/notion/status`); if(!r.ok) return; const d=await r.json(); setNotionStatus({configured: !!d.configured, message:String(d.message||'')}); } catch { /* optional */ } };
   const fetchReminders = async (silent=false)=>{
@@ -115,7 +115,7 @@ export default function App(){
       const msg = error instanceof Error ? error.message : 'Erro ao conectar.';
       setIsCloudConnected(false);
       if(msg.includes('Sessão expirada')) setAuthError(msg);
-      else if(!silent) setStatus('error','N?o foi poss?vel conectar ao servidor. Verifique a URL da API e seu login.');
+      else if(!silent) setStatus('error','Não foi possível conectar ao servidor. Verifique a URL da API e seu login.');
     } finally { if(!silent) setIsLoadingReminders(false); }
   };
 
@@ -273,13 +273,13 @@ export default function App(){
   }
 
   const navItems = [
-    { id: 'inicio', label: 'In?cio', icon: Sparkles },
-    { id: 'calendario', label: 'Calend?rio', icon: CalendarIcon },
+    { id: 'inicio', label: 'Início', icon: Sparkles },
+    { id: 'calendario', label: 'Calendário', icon: CalendarIcon },
     { id: 'tarefas', label: 'Tarefas', icon: CheckSquare },
     { id: 'projetos', label: 'Projetos', icon: FolderKanban },
     { id: 'metas', label: 'Metas', icon: Target },
-    { id: 'estatisticas', label: 'Estat?sticas', icon: BarChart3 },
-    { id: 'configuracoes', label: 'Configura??es', icon: Settings },
+    { id: 'estatisticas', label: 'Estatísticas', icon: BarChart3 },
+    { id: 'configuracoes', label: 'Configurações', icon: Settings },
   ] as const;
 
   const SidebarContent = () => (
@@ -310,14 +310,14 @@ export default function App(){
       <div className="space-y-3 pt-4 border-t border-white/8">
         <div className="flex items-center gap-2 px-3 py-2.5 rounded-2xl bg-white/[0.03] border border-white/5 text-xs">
           <Cloud className={`w-3.5 h-3.5 ${isCloudConnected ? 'text-emerald-400' : 'text-amber-400'}`} />
-          <span className="text-gray-300">{isCloudConnected ? 'Sincronizado' : 'Sem conex?o'}</span>
+          <span className="text-gray-300">{isCloudConnected ? 'Sincronizado' : 'Sem conexão'}</span>
         </div>
         <div className="flex items-center gap-3 p-3 rounded-2xl bg-white/[0.03] border border-white/5">
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#792BFF] to-[#4F46E5] flex items-center justify-center text-xs font-bold text-white">
             {(user.name || user.email || 'U').slice(0, 2).toUpperCase()}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-white truncate">{user.name || 'Usu?rio'}</p>
+            <p className="text-sm font-medium text-white truncate">{user.name || 'Usuário'}</p>
             <p className="text-[11px] text-gray-400 truncate">{user.email}</p>
           </div>
           <button onClick={logout} title="Sair" className="text-gray-500 hover:text-white p-1.5 rounded-lg hover:bg-white/5"><LogOut className="w-4 h-4" /></button>
@@ -345,7 +345,7 @@ export default function App(){
               <button onClick={() => setMobileNavOpen(true)} className="lg:hidden w-10 h-10 rounded-xl border border-white/10 bg-white/[0.03] flex items-center justify-center text-gray-300"><Menu className="w-4 h-4" /></button>
               <div className="hidden sm:block min-w-0">
                 <p className="text-xs text-purple-300/80 font-medium">Lumi</p>
-                <h2 className="text-base sm:text-lg font-semibold text-white truncate">{activeTab === 'inicio' ? 'Vis?o geral' : navItems.find(n=>n.id===activeTab)?.label}</h2>
+                <h2 className="text-base sm:text-lg font-semibold text-white truncate">{activeTab === 'inicio' ? 'Visão geral' : navItems.find(n=>n.id===activeTab)?.label}</h2>
               </div>
             </div>
 
@@ -380,7 +380,7 @@ export default function App(){
                 {showNotifications && (
                   <div className="absolute top-full mt-2 right-0 w-[320px] max-w-[calc(100vw-2rem)] bg-[#121A2B] border border-white/10 rounded-2xl shadow-2xl p-3 z-40">
                     <div className="flex items-center justify-between mb-2">
-                      <p className="text-sm font-medium text-white">Notifica??es</p>
+                      <p className="text-sm font-medium text-white">Notificações</p>
                       <span className="text-[11px] text-gray-400">{notificationItems.length}</span>
                     </div>
                     <div className="space-y-2 max-h-[320px] overflow-auto">
@@ -405,7 +405,7 @@ export default function App(){
           </div>
         </header>
 
-        <div className="px-3 sm:px-6 lg:px-8 py-4 sm:py-5 space-y-4">
+        <div className="px-3 sm:px-6 lg:px-8 py-4 sm:py-5 pb-24 sm:pb-6 space-y-4 safe-bottom">
           {statusMessage && (
             <div className={`text-sm px-4 py-3 rounded-2xl border ${statusKind === 'error' ? 'bg-red-500/10 border-red-500/25 text-red-200' : statusKind === 'ok' ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200' : 'bg-white/5 border-white/10 text-gray-200'}`}>
               {statusMessage}
@@ -477,7 +477,7 @@ export default function App(){
                     <div className="flex items-center gap-2 flex-wrap">
                       <div className="bg-[#0D1526] border border-white/8 rounded-xl p-1 flex gap-1">
                         {(['month','week','day'] as const).map(v => (
-                          <button key={v} onClick={() => setCalendarView(v)} className={`px-3 py-2 rounded-lg text-sm ${calendarView===v ? 'bg-[#792BFF] text-white' : 'text-gray-400 hover:text-white'}`}>{v==='month'?'M?s':v==='week'?'Semana':'Dia'}</button>
+                          <button key={v} onClick={() => setCalendarView(v)} className={`px-3 py-2 rounded-lg text-sm ${calendarView===v ? 'bg-[#792BFF] text-white' : 'text-gray-400 hover:text-white'}`}>{v==='month'?'Mês':v==='week'?'Semana':'Dia'}</button>
                         ))}
                       </div>
                       <button onClick={() => openNewReminder(selectedDate, 'event')} className="px-4 py-2.5 rounded-xl border border-white/10 bg-white/[0.03] text-sm text-gray-200 hover:bg-white/[0.06]">+ Evento</button>
@@ -638,7 +638,7 @@ export default function App(){
           {activeTab === 'projetos' && (
             <div className="space-y-4">
               <p className="text-xs uppercase tracking-[0.18em] text-purple-300/70">Projetos</p>
-              <h3 className="text-2xl font-semibold text-white">?reas da sua vida</h3>
+              <h3 className="text-2xl font-semibold text-white">Áreas da sua vida</h3>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {projects.map((p) => (
                   <div key={p.id} className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-5">
@@ -646,7 +646,7 @@ export default function App(){
                       <div className="flex items-center gap-3"><span className="w-3 h-3 rounded-full" style={{ backgroundColor: p.color }} /><h4 className="font-semibold text-white">{p.name}</h4></div>
                       <span className="text-sm text-gray-400">{p.progress}%</span>
                     </div>
-                    <p className="text-xs text-gray-400 mb-4">{p.completedCount} de {p.tasksCount} tarefas conclu?das</p>
+                    <p className="text-xs text-gray-400 mb-4">{p.completedCount} de {p.tasksCount} tarefas concluídas</p>
                     <div className="h-2 rounded-full bg-white/6 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${p.progress}%`, backgroundColor: p.color }} /></div>
                   </div>
                 ))}
@@ -658,14 +658,14 @@ export default function App(){
             <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-10 text-center max-w-2xl">
               <Target className="w-10 h-10 text-[#A78BFA] mx-auto mb-4" />
               <h3 className="text-xl font-semibold text-white mb-2">Metas em breve</h3>
-              <p className="text-sm text-gray-400">Aqui voc? vai acompanhar metas com progresso real. Por enquanto, seus lembretes e eventos j? ficam salvos por conta.</p>
+              <p className="text-sm text-gray-400">Aqui voc? vai acompanhar metas com progresso real. Por enquanto, seus lembretes e eventos já ficam salvos por conta.</p>
             </div>
           )}
 
           {activeTab === 'estatisticas' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Total</p><p className="text-3xl font-semibold text-white">{reminders.length}</p></div>
-              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Conclu?dos</p><p className="text-3xl font-semibold text-emerald-300">{completedCount}</p></div>
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Concluídos</p><p className="text-3xl font-semibold text-emerald-300">{completedCount}</p></div>
               <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Pendentes</p><p className="text-3xl font-semibold text-amber-300">{reminders.length - completedCount}</p></div>
             </div>
           )}
@@ -673,12 +673,12 @@ export default function App(){
           {activeTab === 'configuracoes' && (
             <div className="space-y-4 max-w-3xl">
               <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-5 sm:p-6 space-y-4">
-                <h3 className="text-lg font-semibold text-white">Configura??es</h3>
+                <h3 className="text-lg font-semibold text-white">Configurações</h3>
                 <div>
                   <label className="text-xs text-gray-400 font-medium block mb-1.5">URL do backend (API Lumi)</label>
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input type="text" value={apiUrl} onChange={(e) => { const v = e.target.value; setApiUrl(v); localStorage.setItem('lumi_api_url', normalizeApiUrl(v)); }} className="flex-1 bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-gray-200 focus:outline-none focus:border-[#792BFF]" />
-                    <button onClick={() => void fetchReminders()} className="px-4 py-2.5 bg-[#792BFF] text-white rounded-xl text-sm font-medium hover:bg-[#6a22e6]">Testar conex?o</button>
+                    <button onClick={() => void fetchReminders()} className="px-4 py-2.5 bg-[#792BFF] text-white rounded-xl text-sm font-medium hover:bg-[#6a22e6]">Testar conexão</button>
                   </div>
                 </div>
                 <div className="flex items-center justify-between p-4 rounded-2xl bg-white/[0.03] border border-white/6 gap-4">
@@ -686,7 +686,7 @@ export default function App(){
                   <button onClick={logout} className="text-sm px-3 py-2 rounded-xl bg-white/5 text-gray-200 hover:bg-white/10">Sair</button>
                 </div>
                 <div className="flex items-center justify-between p-4 rounded-2xl bg-white/[0.03] border border-white/6 gap-4">
-                  <div><h4 className="text-sm font-medium text-white">Sincroniza??o Notion</h4><p className="text-xs text-gray-400">{notionStatus?.message || 'Requer NOTION_API_TOKEN e NOTION_DATABASE_ID no backend.'}</p></div>
+                  <div><h4 className="text-sm font-medium text-white">Sincronização Notion</h4><p className="text-xs text-gray-400">{notionStatus?.message || 'Requer NOTION_API_TOKEN e NOTION_DATABASE_ID no backend.'}</p></div>
                   <span className={`text-xs px-2.5 py-1.5 rounded-lg font-medium ${notionStatus?.configured ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>{notionStatus?.configured ? 'Configurado' : 'Pendente'}</span>
                 </div>
               </div>
@@ -695,13 +695,13 @@ export default function App(){
         </div>
       </main>
 
-      <button onClick={() => openNewReminder(selectedDate, 'reminder')} className="sm:hidden fixed right-4 bottom-5 z-40 w-14 h-14 rounded-2xl bg-[#792BFF] text-white shadow-[0_14px_30px_rgba(121,43,255,0.35)] flex items-center justify-center">
+      <button onClick={() => openNewReminder(selectedDate, 'reminder')} className="sm:hidden fixed right-4 z-40 w-14 h-14 rounded-2xl bg-[#792BFF] text-white shadow-[0_14px_30px_rgba(121,43,255,0.35)] flex items-center justify-center" style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 1.25rem)' }}>
         <Plus className="w-6 h-6" />
       </button>
 
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4">
-          <div className="bg-[#121A2B] border border-white/10 p-5 sm:p-6 rounded-t-3xl sm:rounded-3xl w-full sm:max-w-[480px] shadow-2xl">
+          <div className="bg-[#121A2B] border border-white/10 p-5 sm:p-6 rounded-t-3xl sm:rounded-3xl w-full sm:max-w-[480px] shadow-2xl max-h-[92vh] overflow-y-auto safe-bottom">
             <div className="flex items-center justify-between mb-5">
               <div>
                 <p className="text-xs uppercase tracking-[0.16em] text-purple-300/70 mb-1">Novo</p>
@@ -751,7 +751,7 @@ export default function App(){
                 </div>
               </div>
               <div>
-                <label className="text-[11px] text-gray-400 font-medium block mb-1.5">Descri??o</label>
+                <label className="text-[11px] text-gray-400 font-medium block mb-1.5">Descrição</label>
                 <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="Detalhes..." className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3.5 py-3 text-sm text-gray-100 focus:outline-none focus:border-[#792BFF] resize-none" />
               </div>
               <div className="flex gap-3 pt-1">
