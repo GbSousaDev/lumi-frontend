@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 
 type ItemType = 'reminder' | 'event';
-interface Reminder { id?: number; title: string; description: string; reminderTime: string; completed: boolean; createdBy?: string; color?: string; type?: ItemType; category?: string; }
+interface Reminder { id?: number; title: string; description: string; reminderTime: string; endTime?: string | null; completed: boolean; createdBy?: string; color?: string; type?: ItemType; category?: string; }
 interface Project { id: number; name: string; tasksCount: number; completedCount: number; progress: number; color: string; }
 interface AuthUser { id: string; email: string; name: string; }
 interface AuthResponse { token: string; user: AuthUser; }
@@ -34,6 +34,7 @@ function monthLabel(date:Date){ return date.toLocaleDateString('pt-BR',{month:'l
 function shortDay(date:Date){ return date.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','').replace('-feira',''); }
 function formatDateTime(v:string){ const d=new Date(v); if(Number.isNaN(d.getTime())) return v; return d.toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}); }
 function formatTime(v:string){ const d=new Date(v); if(Number.isNaN(d.getTime())) return ''; return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
+function formatRange(start:string, end?:string|null){ const st=formatTime(start); if(!end) return st; const et=formatTime(end); return et ? `${st} - ${et}` : st; }
 function hourOf(v:string){ const d=new Date(v); return Number.isNaN(d.getTime()) ? -1 : d.getHours(); }
 function hexToRgba(hex:string, alpha:number){ const m=/^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex||''); if(!m) return `rgba(121,43,255,${alpha})`; return `rgba(${parseInt(m[1],16)},${parseInt(m[2],16)},${parseInt(m[3],16)},${alpha})`; }
 
@@ -58,6 +59,8 @@ export default function App(){
   const [title,setTitle]=useState(''); const [description,setDescription]=useState('');
   const [reminderDate,setReminderDate]=useState(()=>toDateInputValue(new Date()));
   const [reminderTime,setReminderTime]=useState('09:00');
+  const [reminderEndTime,setReminderEndTime]=useState('10:00');
+  const [editingId,setEditingId]=useState<number|null>(null);
   const [reminderColor,setReminderColor]=useState(COLOR_OPTIONS[0]);
   const [itemType,setItemType]=useState<ItemType>('reminder');
   const [category,setCategory]=useState('Vida Pessoal');
@@ -82,7 +85,7 @@ export default function App(){
     if (res.status === 401) {
       localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user');
       setToken(null); setUser(null); setReminders([]);
-      throw new Error('Sess?o expirada. Fa?a login novamente.');
+      throw new Error('Sessão expirada. Faça login novamente.');
     }
     return res;
   };
@@ -111,7 +114,7 @@ export default function App(){
     } catch(error){
       const msg = error instanceof Error ? error.message : 'Erro ao conectar.';
       setIsCloudConnected(false);
-      if(msg.includes('Sess?o expirada')) setAuthError(msg);
+      if(msg.includes('Sessão expirada')) setAuthError(msg);
       else if(!silent) setStatus('error','N?o foi poss?vel conectar ao servidor. Verifique a URL da API e seu login.');
     } finally { if(!silent) setIsLoadingReminders(false); }
   };
@@ -127,41 +130,67 @@ export default function App(){
       const payload = authMode==='register' ? {name:authName.trim(), email:authEmail.trim(), password:authPassword} : {email:authEmail.trim(), password:authPassword};
       const res = await fetch(`${normalizeApiUrl(apiUrl)}${endpoint}`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload) });
       const data = await res.json().catch(()=>({}));
-      if(!res.ok) throw new Error(String((data && (data.message || data.error)) || 'Falha na autentica??o.'));
+      if(!res.ok) throw new Error(String((data && (data.message || data.error)) || 'Falha na autenticação.'));
       const auth = data as AuthResponse;
       saveSession(auth.token, auth.user); setAuthPassword(''); setStatus('ok', authMode==='register' ? 'Conta criada com sucesso.' : 'Login realizado com sucesso.');
-    } catch(error){ setAuthError(error instanceof Error ? error.message : 'Falha na autentica??o.'); }
+    } catch(error){ setAuthError(error instanceof Error ? error.message : 'Falha na autenticação.'); }
     finally { setIsAuthLoading(false); }
   };
 
   const openNewReminder = (date?:Date, presetType:ItemType='reminder')=>{
     const d = date || selectedDate || new Date();
-    setReminderDate(toDateInputValue(d)); setReminderTime('09:00'); setTitle(''); setDescription('');
+    setReminderDate(toDateInputValue(d)); setReminderTime('09:00'); setReminderEndTime('10:00'); setTitle(''); setDescription('');
     setItemType(presetType); setCategory('Vida Pessoal'); setReminderColor(CATEGORY_COLORS['Vida Pessoal'] || COLOR_OPTIONS[0]);
+    setEditingId(null);
+    setIsModalOpen(true);
+  };
+
+  const openEditItem = (r: Reminder) => {
+    const d = new Date(r.reminderTime);
+    setEditingId(r.id ?? null);
+    setTitle(r.title || '');
+    setDescription(r.description || '');
+    setItemType((r.type as ItemType) || 'reminder');
+    setCategory(r.category || 'Vida Pessoal');
+    setReminderColor(r.color || CATEGORY_COLORS[r.category || 'Vida Pessoal'] || COLOR_OPTIONS[0]);
+    if (!Number.isNaN(d.getTime())) {
+      setReminderDate(toDateInputValue(d));
+      setReminderTime(`${pad(d.getHours())}:${pad(d.getMinutes())}`);
+    }
+    if (r.endTime) {
+      const ed = new Date(r.endTime);
+      if (!Number.isNaN(ed.getTime())) setReminderEndTime(`${pad(ed.getHours())}:${pad(ed.getMinutes())}`);
+      else setReminderEndTime('');
+    } else {
+      const end = new Date(d.getTime() + 60*60*1000);
+      if (!Number.isNaN(end.getTime())) setReminderEndTime(`${pad(end.getHours())}:${pad(end.getMinutes())}`);
+      else setReminderEndTime('');
+    }
     setIsModalOpen(true);
   };
 
   const handleCreateReminder = async (e:React.FormEvent)=>{
     e.preventDefault(); setStatusMessage(null);
     const trimmedTitle = title.trim();
-    if(!trimmedTitle){ setStatus('error','O t?tulo ? obrigat?rio.'); return; }
-    if(!reminderDate || !reminderTime){ setStatus('error','Data e hor?rio s?o obrigat?rios.'); return; }
-    const newReminder = { title: trimmedTitle, description: description.trim(), reminderTime: `${reminderDate}T${reminderTime}:00`, completed:false, color: reminderColor, type: itemType, category };
+    if(!trimmedTitle){ setStatus('error','O título é obrigatório.'); return; }
+    if(!reminderDate || !reminderTime){ setStatus('error','Data e horário são obrigatórios.'); return; }
+    const payload = { title: trimmedTitle, description: description.trim(), reminderTime: `${reminderDate}T${reminderTime}:00`, endTime: reminderEndTime ? `${reminderDate}T${reminderEndTime}:00` : null, completed: editingId ? (reminders.find(r=>r.id===editingId)?.completed ?? false) : false, color: reminderColor, type: itemType, category };
     setIsSaving(true);
     try{
-      const response = await api('/api/reminders', { method:'POST', body: JSON.stringify(newReminder) });
+      const isEdit = !!editingId;
+      const response = await api(isEdit ? `/api/reminders/${editingId}` : '/api/reminders', { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
       if(!response.ok){ const msg = await response.text(); throw new Error(msg || `HTTP ${response.status}`); }
       await response.json();
-      setTitle(''); setDescription(''); setIsModalOpen(false); setStatus('ok', itemType==='event' ? 'Evento salvo no servidor.' : 'Lembrete salvo no servidor.');
+      setTitle(''); setDescription(''); setIsModalOpen(false); setEditingId(null); setStatus('ok', isEdit ? 'Item atualizado.' : (itemType==='event' ? 'Evento salvo no servidor.' : 'Lembrete salvo no servidor.'));
       await fetchReminders(true);
-    } catch(error){ const msg = error instanceof Error ? error.message : 'Falha ao salvar.'; setStatus('error', msg.includes('Sess?o expirada') ? msg : 'Falha ao salvar no servidor. Nada foi marcado como salvo.'); }
+    } catch(error){ const msg = error instanceof Error ? error.message : 'Falha ao salvar.'; setStatus('error', msg.includes('Sessão expirada') ? msg : 'Falha ao salvar no servidor. Nada foi marcado como salvo.'); }
     finally { setIsSaving(false); }
   };
 
   const handleDelete = async (id?:number)=>{
     if(!id) return; const previous = reminders; setReminders(prev=>prev.filter(r=>r.id!==id));
     try{ const r = await api(`/api/reminders/${id}`, { method:'DELETE' }); if(!r.ok && r.status!==204) throw new Error(`HTTP ${r.status}`); setStatus('ok','Item removido.'); }
-    catch(error){ setReminders(previous); const msg = error instanceof Error ? error.message : ''; setStatus('error', msg.includes('Sess?o expirada') ? msg : 'N?o foi poss?vel remover no servidor. A lista foi restaurada.'); }
+    catch(error){ setReminders(previous); const msg = error instanceof Error ? error.message : ''; setStatus('error', msg.includes('Sessão expirada') ? msg : 'Não foi possível remover no servidor. A lista foi restaurada.'); }
   };
 
   const toggleComplete = async (id?:number)=>{
@@ -171,7 +200,7 @@ export default function App(){
       const r = await api(`/api/reminders/${id}/complete`, { method:'PATCH', body: JSON.stringify({completed: nextCompleted}) });
       if(!r.ok) throw new Error(`HTTP ${r.status}`); const updated = await r.json();
       setReminders(prev=>prev.map(x=>x.id===id?{...x,...updated}:x));
-    } catch(error){ setReminders(prev=>prev.map(r=>r.id===id?{...r,completed:!nextCompleted}:r)); const msg = error instanceof Error ? error.message : ''; setStatus('error', msg.includes('Sess?o expirada') ? msg : 'N?o foi poss?vel atualizar no servidor.'); }
+    } catch(error){ setReminders(prev=>prev.map(r=>r.id===id?{...r,completed:!nextCompleted}:r)); const msg = error instanceof Error ? error.message : ''; setStatus('error', msg.includes('Sessão expirada') ? msg : 'Não foi possível atualizar no servidor.'); }
   };
 
   const remindersForDay = (date:Date)=> reminders.filter(r=>{ const d=new Date(r.reminderTime); return !Number.isNaN(d.getTime()) && sameDay(d,date); }).sort((a,b)=>a.reminderTime.localeCompare(b.reminderTime));
@@ -376,7 +405,7 @@ export default function App(){
           </div>
         </header>
 
-        <div className="px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+        <div className="px-3 sm:px-6 lg:px-8 py-4 sm:py-5 space-y-4">
           {statusMessage && (
             <div className={`text-sm px-4 py-3 rounded-2xl border ${statusKind === 'error' ? 'bg-red-500/10 border-red-500/25 text-red-200' : statusKind === 'ok' ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200' : 'bg-white/5 border-white/10 text-gray-200'}`}>
               {statusMessage}
@@ -385,7 +414,7 @@ export default function App(){
 
           {(activeTab === 'inicio' || activeTab === 'calendario') && (
             <div className="space-y-5">
-              <section className="grid grid-cols-1 2xl:grid-cols-[320px_1fr] gap-5">
+              <section className="grid grid-cols-1 xl:grid-cols-[260px_minmax(0,1fr)] gap-4">
                 <div className="space-y-5">
                   <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-5">
                     <div className="flex items-center justify-between mb-4">
@@ -436,7 +465,7 @@ export default function App(){
                   </div>
                 </div>
 
-                <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-6 overflow-hidden">
+                <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-3 sm:p-4 overflow-hidden">
                   <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 mb-5">
                     <div className="flex items-center gap-3">
                       <h3 className="text-2xl sm:text-3xl font-semibold text-white capitalize">{monthLabel(calendarView === 'month' ? calendarMonth : weekAnchor)}</h3>
@@ -466,14 +495,14 @@ export default function App(){
                           const today = sameDay(day, new Date());
                           const dayItems = remindersForDay(day);
                           return (
-                            <button key={i} onClick={() => { setSelectedDate(day); setWeekAnchor(day); }} className={`min-h-[92px] sm:min-h-[110px] rounded-2xl border p-2 text-left transition ${selected ? 'bg-[#792BFF]/15 border-[#792BFF]/60' : 'bg-[#0D1526]/70 border-white/[0.05] hover:border-white/15'} ${!inMonth ? 'opacity-40' : ''}`}>
+                            <button key={i} onClick={() => { setSelectedDate(day); setWeekAnchor(day); }} className={`min-h-[68px] sm:min-h-[88px] rounded-xl sm:rounded-2xl border p-1.5 sm:p-2 text-left transition ${selected ? 'bg-[#792BFF]/15 border-[#792BFF]/60' : 'bg-[#0D1526]/70 border-white/[0.05] hover:border-white/15'} ${!inMonth ? 'opacity-40' : ''}`}>
                               <div className="flex items-center justify-between">
                                 <span className={`text-xs sm:text-sm font-medium ${today ? 'text-[#C4B5FD]' : 'text-gray-200'}`}>{day.getDate()}</span>
                                 {today && <span className="w-1.5 h-1.5 rounded-full bg-[#A78BFA]" />}
                               </div>
                               <div className="mt-2 space-y-1">
                                 {dayItems.slice(0,3).map((r) => (
-                                  <div key={(r.id ?? r.title) + r.reminderTime} className="text-[10px] px-1.5 py-1 rounded-md truncate border" style={{ backgroundColor: hexToRgba(r.color || '#792BFF', 0.22), borderColor: hexToRgba(r.color || '#792BFF', 0.35), color: '#F3F4F6' }}>
+                                  <div key={(r.id ?? r.title) + r.reminderTime} className="text-[10px] px-1.5 py-1 rounded-md truncate border" style={{ backgroundColor: hexToRgba(r.color || '#792BFF', 0.16), borderColor: hexToRgba(r.color || '#792BFF', 0.30), color: '#F3F4F6', boxShadow: `inset 3px 0 0 ${r.color || '#792BFF'}` }}>
                                     {formatTime(r.reminderTime)} {r.title}
                                   </div>
                                 ))}
@@ -488,34 +517,34 @@ export default function App(){
 
                   {calendarView === 'week' && (
                     <div className="overflow-x-auto">
-                      <div className="min-w-[860px]">
-                        <div className="grid grid-cols-[72px_repeat(7,minmax(0,1fr))] gap-2 mb-2">
+                      <div className="min-w-[680px] lg:min-w-0">
+                        <div className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] gap-1.5 mb-2">
                           <div />
                           {weekDays.map((day) => {
                             const selected = sameDay(day, selectedDate);
                             const today = sameDay(day, new Date());
                             return (
-                              <button key={day.toISOString()} onClick={() => setSelectedDate(day)} className={`rounded-2xl px-3 py-3 text-left border ${selected ? 'bg-[#2A1E63]/60 border-[#792BFF]/60' : 'bg-transparent border-transparent hover:bg-white/[0.03]'}`}>
+                              <button key={day.toISOString()} onClick={() => setSelectedDate(day)} className={`rounded-xl px-2 py-2 text-left border ${selected ? 'bg-[#2A1E63]/60 border-[#792BFF]/60' : 'bg-transparent border-transparent hover:bg-white/[0.03]'}`}>
                                 <p className={`text-xs uppercase ${selected ? 'text-[#C4B5FD]' : 'text-gray-400'}`}>{shortDay(day)}</p>
-                                <p className={`text-2xl font-semibold ${today ? 'text-[#C4B5FD]' : 'text-white'}`}>{day.getDate()}</p>
+                                <p className={`text-lg sm:text-xl font-semibold ${today ? 'text-[#C4B5FD]' : 'text-white'}`}>{day.getDate()}</p>
                               </button>
                             );
                           })}
                         </div>
                         <div className="space-y-2">
                           {hours.map((h) => (
-                            <div key={h} className="grid grid-cols-[72px_repeat(7,minmax(0,1fr))] gap-2 min-h-[64px]">
-                              <div className="text-xs text-gray-500 pt-2 pr-2 text-right">{pad(h)}:00</div>
+                            <div key={h} className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] gap-1.5 min-h-[48px]">
+                              <div className="text-[11px] text-gray-500 pt-1.5 pr-1 text-right">{pad(h)}:00</div>
                               {weekDays.map((day) => {
                                 const slotItems = remindersForDay(day).filter(r => hourOf(r.reminderTime) === h);
                                 return (
-                                  <div key={day.toISOString()+h} className="rounded-xl border border-white/[0.04] bg-[#0D1526]/35 px-1.5 py-1.5 min-h-[64px]" onDoubleClick={() => { setSelectedDate(day); setReminderTime(`${pad(h)}:00`); openNewReminder(day, 'reminder'); }}>
+                                  <div key={day.toISOString()+h} className="rounded-xl border border-white/[0.04] bg-[#0D1526]/35 px-1.5 py-1.5 min-h-[48px]" onDoubleClick={() => { setSelectedDate(day); setReminderTime(`${pad(h)}:00`); openNewReminder(day, 'reminder'); }}>
                                     <div className="space-y-1.5">
                                       {slotItems.map((r) => (
-                                        <div key={(r.id ?? r.title) + r.reminderTime} className="rounded-xl px-2.5 py-2 border text-left" style={{ backgroundColor: hexToRgba(r.color || '#792BFF', 0.22), borderColor: hexToRgba(r.color || '#792BFF', 0.45) }}>
+                                        <button type="button" onClick={() => openEditItem(r)} key={(r.id ?? r.title) + r.reminderTime} className="w-full rounded-lg px-2 py-1.5 border text-left hover:brightness-110 transition" style={{ backgroundColor: hexToRgba(r.color || '#792BFF', 0.16), borderColor: hexToRgba(r.color || '#792BFF', 0.38), boxShadow: `inset 3px 0 0 ${r.color || '#792BFF'}` }}>
                                           <p className="text-[11px] font-semibold text-white leading-tight truncate">{r.title}</p>
-                                          <p className="text-[10px] text-gray-200/80 mt-0.5">{formatTime(r.reminderTime)}{r.category ? ` ? ${r.category}` : ''}</p>
-                                        </div>
+                                          <p className="text-[10px] text-gray-200/80 mt-0.5">{formatRange(r.reminderTime, r.endTime)}{r.category ? ` • ${r.category}` : ''}</p>
+                                        </button>
                                       ))}
                                     </div>
                                   </div>
@@ -536,14 +565,14 @@ export default function App(){
                           {hours.map((h) => {
                             const slotItems = selectedDayReminders.filter(r => hourOf(r.reminderTime) === h);
                             return (
-                              <div key={h} className="grid grid-cols-[72px_1fr] gap-2 min-h-[58px]">
-                                <div className="text-xs text-gray-500 pt-2 text-right pr-2">{pad(h)}:00</div>
+                              <div key={h} className="grid grid-cols-[52px_1fr] gap-1.5 min-h-[44px]">
+                                <div className="text-[11px] text-gray-500 pt-1.5 pr-1 text-right">{pad(h)}:00</div>
                                 <div className="rounded-xl border border-white/[0.04] bg-white/[0.01] p-1.5" onDoubleClick={() => { setReminderTime(`${pad(h)}:00`); openNewReminder(selectedDate,'reminder'); }}>
                                   {slotItems.map(r => (
-                                    <div key={(r.id ?? r.title)+r.reminderTime} className="rounded-xl px-3 py-2 border mb-1.5 last:mb-0" style={{ backgroundColor: hexToRgba(r.color || '#792BFF', 0.22), borderColor: hexToRgba(r.color || '#792BFF', 0.45) }}>
+                                    <button type="button" onClick={() => openEditItem(r)} key={(r.id ?? r.title)+r.reminderTime} className="w-full text-left rounded-xl px-3 py-2 border mb-1.5 last:mb-0 hover:brightness-110 transition" style={{ backgroundColor: hexToRgba(r.color || '#792BFF', 0.16), borderColor: hexToRgba(r.color || '#792BFF', 0.38), boxShadow: `inset 3px 0 0 ${r.color || '#792BFF'}` }}>
                                       <p className="text-sm font-medium text-white">{r.title}</p>
-                                      <p className="text-[11px] text-gray-200/80">{formatTime(r.reminderTime)}{r.category ? ` ? ${r.category}` : ''} ? {r.type === 'event' ? 'Evento' : 'Lembrete'}</p>
-                                    </div>
+                                      <p className="text-[11px] text-gray-200/80">{formatRange(r.reminderTime, r.endTime)}{r.category ? ` • ${r.category}` : ''} • {r.type === 'event' ? 'Evento' : 'Lembrete'}</p>
+                                    </button>
                                   ))}
                                 </div>
                               </div>
@@ -676,7 +705,7 @@ export default function App(){
             <div className="flex items-center justify-between mb-5">
               <div>
                 <p className="text-xs uppercase tracking-[0.16em] text-purple-300/70 mb-1">Novo</p>
-                <h3 className="text-lg font-semibold text-white flex items-center gap-2"><Sparkles className="w-4 h-4 text-[#A78BFA]" /> Criar {itemType === 'event' ? 'evento' : 'lembrete'}</h3>
+                <h3 className="text-lg font-semibold text-white flex items-center gap-2"><Sparkles className="w-4 h-4 text-[#A78BFA]" /> {editingId ? 'Editar' : 'Criar'} {itemType === 'event' ? 'evento' : 'lembrete'}</h3>
               </div>
               <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-white p-2 rounded-xl hover:bg-white/5"><X className="w-4 h-4" /></button>
             </div>
@@ -691,14 +720,18 @@ export default function App(){
                 <label className="text-[11px] text-gray-400 font-medium block mb-1.5">T?tulo</label>
                 <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} required placeholder={itemType==='event' ? 'Ex: Festa na igreja' : 'Ex: Estudar para a prova'} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3.5 py-3 text-sm text-gray-100 focus:outline-none focus:border-[#792BFF]" />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="text-[11px] text-gray-400 font-medium block mb-1.5">Data</label>
                   <input type="date" value={reminderDate} onChange={(e) => setReminderDate(e.target.value)} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3.5 py-3 text-sm text-gray-100 focus:outline-none focus:border-[#792BFF]" />
                 </div>
                 <div>
-                  <label className="text-[11px] text-gray-400 font-medium block mb-1.5">Hor?rio</label>
+                  <label className="text-[11px] text-gray-400 font-medium block mb-1.5">Início</label>
                   <input type="time" value={reminderTime} onChange={(e) => setReminderTime(e.target.value)} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3.5 py-3 text-sm text-gray-100 focus:outline-none focus:border-[#792BFF]" />
+                </div>
+                <div>
+                  <label className="text-[11px] text-gray-400 font-medium block mb-1.5">Término</label>
+                  <input type="time" value={reminderEndTime} onChange={(e) => setReminderEndTime(e.target.value)} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3.5 py-3 text-sm text-gray-100 focus:outline-none focus:border-[#792BFF]" />
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -723,7 +756,7 @@ export default function App(){
               </div>
               <div className="flex gap-3 pt-1">
                 <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 py-3 rounded-xl bg-white/[0.04] text-gray-300 font-medium text-sm hover:bg-white/[0.07]">Cancelar</button>
-                <button type="submit" disabled={isSaving} className="flex-1 py-3 rounded-xl bg-[#792BFF] text-white font-medium text-sm hover:bg-[#6a22e6] shadow-[0_10px_24px_rgba(121,43,255,0.25)] disabled:opacity-60">{isSaving ? 'Salvando...' : (itemType === 'event' ? 'Criar evento' : 'Criar lembrete')}</button>
+                <button type="submit" disabled={isSaving} className="flex-1 py-3 rounded-xl bg-[#792BFF] text-white font-medium text-sm hover:bg-[#6a22e6] shadow-[0_10px_24px_rgba(121,43,255,0.25)] disabled:opacity-60">{isSaving ? 'Salvando...' : (editingId ? 'Salvar altera??es' : (itemType === 'event' ? 'Criar evento' : 'Criar lembrete'))}</button>
               </div>
             </form>
           </div>
