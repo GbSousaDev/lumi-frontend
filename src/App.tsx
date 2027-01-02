@@ -945,6 +945,7 @@ export default function App(){
     { id: 'metas', label: 'Metas', icon: Target },
     { id: 'notas', label: 'Notas', icon: StickyNote },
     { id: 'habitos', label: 'Hábitos', icon: Flame },
+    { id: 'foco', label: 'Foco', icon: Timer },
     { id: 'estatisticas', label: 'Estatísticas', icon: BarChart3 },
     { id: 'configuracoes', label: 'Configurações', icon: Settings },
   ] as const;
