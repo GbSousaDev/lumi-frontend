@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 async function sendTauriNotification(title: string, body: string) {
   try {
@@ -18,7 +18,7 @@ async function sendTauriNotification(title: string, body: string) {
 }
 import {
   BarChart3, Bell, Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Cloud,
-  Flame, FolderKanban, LogOut, Menu, Palette, Plus, Search, Settings, Sparkles, StickyNote, Target, Trash2, X
+  Flame, FolderKanban, LogOut, Menu, Palette, Play, Plus, Search, Settings, Sparkles, Square, StickyNote, Target, Timer, Trash2, X
 } from 'lucide-react';
 
 type ItemType = 'reminder' | 'event';
@@ -29,10 +29,11 @@ interface Project { id?: number; name: string; description?: string | null; colo
 interface TaskItem { id?: number; title: string; description?: string; completed: boolean; dueDate?: string | null; priority?: 'low'|'medium'|'high'; category?: string | null; color?: string | null; projectId?: number | null; }
 interface GoalItem { id?: number; title: string; description?: string; targetValue?: number | null; currentValue?: number; unit?: string | null; deadline?: string | null; color?: string | null; completed: boolean; }
 interface NoteItem { id?: number; title: string; content?: string; color?: string | null; pinned?: boolean; updatedAt?: string; createdAt?: string; }
+interface FocusSessionItem { id?: number; title?: string; plannedMinutes: number; actualMinutes: number; startedAt?: string | null; endedAt?: string | null; completed: boolean; notes?: string | null; createdAt?: string; }
 interface AuthUser { id: string; email: string; name: string; }
 interface AuthResponse { token: string; user: AuthUser; }
 
-const VALID_TABS = ['inicio','calendario','tarefas','projetos','metas','notas','estatisticas','configuracoes'] as const;
+const VALID_TABS = ['inicio','calendario','tarefas','projetos','metas','notas','habitos','foco','estatisticas','configuracoes'] as const;
 type TabId = (typeof VALID_TABS)[number];
 const COLOR_OPTIONS = ['#3B82F6','#792BFF','#22C55E','#F97316','#EC4899','#EAB308','#14B8A6','#EF4444'];
 const CATEGORIES = ['Estudos','Treino','Trabalho','Vida Pessoal','Saúde','Igreja','Outro'];
@@ -203,6 +204,19 @@ export default function App(){
   const [habitColor,setHabitColor]=useState('#22C55E');
   const [editingHabitId,setEditingHabitId]=useState<number|null>(null);
 
+  // Focus (CRUD real)
+  const [focusSessions,setFocusSessions]=useState<FocusSessionItem[]>([]);
+  const [isLoadingFocus,setIsLoadingFocus]=useState(false);
+  const [focusTitle,setFocusTitle]=useState('');
+  const [focusMinutes,setFocusMinutes]=useState('25');
+  const [focusNotes,setFocusNotes]=useState('');
+  const [activeFocusId,setActiveFocusId]=useState<number|null>(null);
+  const [focusSecondsLeft,setFocusSecondsLeft]=useState(25*60);
+  const [focusRunning,setFocusRunning]=useState(false);
+
+  const focusSecondsLeftRef = useRef(25*60);
+  useEffect(() => { focusSecondsLeftRef.current = focusSecondsLeft; }, [focusSecondsLeft]);
+
   // projects loaded from API
 
   const api = async (path:string, init:RequestInit={}) => {
@@ -225,7 +239,7 @@ export default function App(){
   const changeTab = (tabId:TabId)=>{ setActiveTab(tabId); window.location.hash = tabId; setMobileNavOpen(false); };
   const setStatus = (kind:'ok'|'error'|'info', message:string|null)=>{ setStatusKind(kind); setStatusMessage(message); };
   const saveSession = (nextToken:string,nextUser:AuthUser)=>{ localStorage.setItem('lumi_token',nextToken); localStorage.setItem('lumi_user',JSON.stringify(nextUser)); setToken(nextToken); setUser(nextUser); };
-  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setProjects([]); setGoals([]); setNotes([]); setHabits([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
+  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setProjects([]); setGoals([]); setNotes([]); setHabits([]); setFocusSessions([]); setActiveFocusId(null); setFocusRunning(false); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
 
   const fetchNotionStatus = async ()=>{ try{ const r=await fetch(`${normalizeApiUrl(apiUrl)}/api/integrations/notion/status`); if(!r.ok) return; const d=await r.json(); setNotionStatus({configured: !!d.configured, message:String(d.message||'')}); } catch { /* optional */ } };
 
@@ -293,6 +307,19 @@ export default function App(){
       if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar hábitos.'; setStatus('error', msg); }
     } finally { if(!silent) setIsLoadingHabits(false); }
   };
+
+  const fetchFocusSessions = async (silent=false)=>{
+    if(!token){ setFocusSessions([]); setIsLoadingFocus(false); return; }
+    if(!silent) setIsLoadingFocus(true);
+    try{
+      const r = await api('/api/focus-sessions');
+      if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      setFocusSessions(Array.isArray(data)?data:[]);
+    } catch(error){
+      if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar sessões de foco.'; setStatus('error', msg); }
+    } finally { if(!silent) setIsLoadingFocus(false); }
+  };
   const syncNotionNow = async ()=>{
     if(!token){ setStatus('error','Faça login para sincronizar com o Notion.'); return; }
     setIsNotionSyncing(true);
@@ -324,6 +351,7 @@ export default function App(){
       void fetchGoals(true);
       void fetchNotes(true);
       void fetchHabits(true);
+      void fetchFocusSessions(true);
     } catch(error){
       const msg = error instanceof Error ? error.message : 'Erro ao conectar.';
       setIsCloudConnected(false);
@@ -333,7 +361,7 @@ export default function App(){
   };
 
   useEffect(()=>{ void fetchNotionStatus(); },[apiUrl]);
-  useEffect(()=>{ if(!token) { setTasks([]); setProjects([]); setGoals([]); setNotes([]); setHabits([]); return; } void fetchReminders(); void fetchTasks(); void fetchProjects(); void fetchGoals(); void fetchNotes(); void fetchHabits(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
+  useEffect(()=>{ if(!token) { setTasks([]); setProjects([]); setGoals([]); setNotes([]); setHabits([]); setFocusSessions([]); return; } void fetchReminders(); void fetchTasks(); void fetchProjects(); void fetchGoals(); void fetchNotes(); void fetchHabits(); void fetchFocusSessions(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
   useEffect(()=>{ const validate=async()=>{ if(!token) return; try{ const r=await api('/api/auth/me'); if(!r.ok) throw new Error('unauthorized'); const me=(await r.json()) as AuthUser; setUser(me); localStorage.setItem('lumi_user', JSON.stringify(me)); } catch { /* api() handles 401 */ } }; void validate(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[]);
 
   const notifyNow = async (titleText: string, body: string) => {
@@ -562,6 +590,79 @@ export default function App(){
       await fetchHabits(true);
     } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao excluir hábito.'); }
   };
+
+  const startFocusSession = async () => {
+    if (!token) { setStatus('error','Faça login para iniciar foco.'); return; }
+    const planned = Math.max(1, parseInt(focusMinutes || '25', 10) || 25);
+    const now = new Date().toISOString();
+    const payload = { title: focusTitle.trim() || null, plannedMinutes: planned, actualMinutes: 0, startedAt: now, endedAt: null, completed: false, notes: focusNotes.trim() || null };
+    try {
+      const r = await api('/api/focus-sessions', { method:'POST', body: JSON.stringify(payload) });
+      const d = await r.json().catch(()=> ({}));
+      if (!r.ok) throw new Error(String((d && d.message) || `HTTP ${r.status}`));
+      setActiveFocusId(d.id ?? null);
+      setFocusSecondsLeft(planned * 60);
+      setFocusRunning(true);
+      setStatus('ok','Sessão de foco iniciada.');
+      await fetchFocusSessions(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao iniciar foco.'); }
+  };
+
+  const finishFocusSession = async (completed:boolean, sessionIdOverride?: number, secondsLeftOverride?: number) => {
+    const sessionId = sessionIdOverride ?? activeFocusId;
+    if (!sessionId) return;
+    const current = focusSessions.find(s => s.id === sessionId);
+    const planned = current?.plannedMinutes ?? (Math.max(1, parseInt(focusMinutes || '25', 10) || 25));
+    const secondsLeft = secondsLeftOverride ?? focusSecondsLeftRef.current;
+    const elapsed = Math.max(0, Math.round((planned * 60 - secondsLeft) / 60));
+    const payload = {
+      title: current?.title ?? (focusTitle.trim() || null),
+      plannedMinutes: planned,
+      actualMinutes: completed ? planned : Math.min(planned, elapsed),
+      startedAt: current?.startedAt ?? null,
+      endedAt: new Date().toISOString(),
+      completed,
+      notes: current?.notes ?? (focusNotes.trim() || null),
+    };
+    try {
+      const r = await api(`/api/focus-sessions/${sessionId}`, { method:'PUT', body: JSON.stringify(payload) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      setFocusRunning(false);
+      setActiveFocusId(null);
+      setFocusSecondsLeft((Math.max(1, parseInt(focusMinutes || '25', 10) || 25)) * 60);
+      setStatus('ok', completed ? 'Sessão de foco concluída.' : 'Sessão de foco encerrada.');
+      await fetchFocusSessions(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao salvar sessão de foco.'); }
+  };
+
+  const deleteFocusSession = async (s: FocusSessionItem) => {
+    if (!s.id) return;
+    if (!confirm('Excluir esta sessão de foco?')) return;
+    try {
+      const r = await api(`/api/focus-sessions/${s.id}`, { method:'DELETE' });
+      if (!r.ok && r.status !== 204) throw new Error(`HTTP ${r.status}`);
+      if (activeFocusId === s.id) { setActiveFocusId(null); setFocusRunning(false); }
+      await fetchFocusSessions(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao excluir sessão.'); }
+  };
+
+  useEffect(() => {
+    if (!focusRunning || !activeFocusId) return;
+    const sessionId = activeFocusId;
+    const id = window.setInterval(() => {
+      setFocusSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(id);
+          setFocusRunning(false);
+          void finishFocusSession(true, sessionId, 0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRunning, activeFocusId]);
   const handleAuth = async (e:React.FormEvent)=>{
     e.preventDefault(); setAuthError(null); setIsAuthLoading(true);
     try{
@@ -769,7 +870,7 @@ export default function App(){
   const searchResults = useMemo(()=>{ const q=searchQuery.trim().toLowerCase(); if(!q) return []; return reminders.filter(r => (r.title||'').toLowerCase().includes(q) || (r.description||'').toLowerCase().includes(q) || (r.category||'').toLowerCase().includes(q) || (r.type||'').toLowerCase().includes(q)).slice(0,8); },[searchQuery,reminders]);
   const notificationItems = useMemo(()=>{ const now=new Date(); return upcoming.filter(r=> new Date(r.reminderTime).getTime() >= now.getTime() - 24*60*60*1000).slice(0,8); },[upcoming]);
   const hours = Array.from({length:20},(_,i)=>i+4); // 04:00 até 23:00 (meia-noite)
-  const calendarScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const calendarScrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (calendarView === 'week' || calendarView === 'day') {
       const el = calendarScrollRef.current;
@@ -1617,11 +1718,107 @@ export default function App(){
             </div>
           )}
 
+          {activeTab === 'foco' && (
+            <div className="space-y-4 max-w-4xl">
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-5 sm:p-6">
+                <p className="text-xs uppercase tracking-[0.18em] text-purple-300/70 mb-2">Foco</p>
+                <h3 className="text-2xl font-semibold text-white mb-1">Sessões de foco (Pomodoro)</h3>
+                <p className="text-sm text-gray-400 mb-5">Cronômetro com persistência real no backend (sessões salvas por conta).</p>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                  <label className="block md:col-span-2">
+                    <span className="text-xs text-gray-400 mb-1 block">O que você vai focar?</span>
+                    <input value={focusTitle} onChange={(e)=>setFocusTitle(e.target.value)} placeholder="Ex.: Estudar Java" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Minutos</span>
+                    <input type="number" min={1} max={180} value={focusMinutes} onChange={(e)=>{ setFocusMinutes(e.target.value); if(!focusRunning && !activeFocusId){ const n=Math.max(1, parseInt(e.target.value||'25',10)||25); setFocusSecondsLeft(n*60);} }} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                </div>
+                <label className="block mb-5">
+                  <span className="text-xs text-gray-400 mb-1 block">Notas (opcional)</span>
+                  <textarea value={focusNotes} onChange={(e)=>setFocusNotes(e.target.value)} rows={2} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40 resize-none" />
+                </label>
+
+                <div className="rounded-2xl border border-white/8 bg-[#0D1526]/60 p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs text-gray-400 mb-1">Tempo restante</p>
+                    <p className="text-4xl sm:text-5xl font-semibold text-white tabular-nums">{String(Math.floor(focusSecondsLeft/60)).padStart(2,'0')}:{String(focusSecondsLeft%60).padStart(2,'0')}</p>
+                    <p className="text-xs text-gray-500 mt-2">{activeFocusId ? (focusRunning ? 'Sessão em andamento' : 'Sessão pausada') : 'Pronto para iniciar'}</p>
+                  </div>
+                  <div className="flex gap-2 flex-wrap justify-center">
+                    {!activeFocusId ? (
+                      <button onClick={()=>void startFocusSession()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#792BFF] hover:bg-[#6a22e6] text-white text-sm font-medium"><Play className="w-4 h-4" /> Iniciar</button>
+                    ) : (
+                      <>
+                        <button onClick={()=>setFocusRunning(v=>!v)} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-sm font-medium hover:bg-white/10">{focusRunning ? <><Square className="w-4 h-4" /> Pausar</> : <><Play className="w-4 h-4" /> Continuar</>}</button>
+                        <button onClick={()=>void finishFocusSession(false)} className="px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 text-sm font-medium hover:bg-amber-500/15">Encerrar</button>
+                        <button onClick={()=>void finishFocusSession(true)} className="px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-200 text-sm font-medium hover:bg-emerald-500/15">Concluir</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-5 sm:p-6">
+                <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+                  <h4 className="text-lg font-semibold text-white">Histórico de sessões</h4>
+                  <span className="text-xs text-gray-400">Total: {focusSessions.length} • Minutos: {focusSessions.reduce((acc,s)=>acc + (s.actualMinutes||0),0)}</span>
+                </div>
+                {isLoadingFocus ? <p className="text-sm text-gray-500 py-6 text-center">Carregando sessões...</p> : (
+                  <div className="space-y-3">
+                    {focusSessions.map((s) => (
+                      <div key={s.id ?? `${s.createdAt}-${s.title}`} className="p-4 rounded-2xl border border-white/6 bg-[#0D1526]/70 flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-white truncate">{s.title || 'Sessão de foco'}</p>
+                          <p className="text-xs text-gray-400 mt-1">{s.actualMinutes || 0}/{s.plannedMinutes} min • {s.completed ? 'Concluída' : 'Encerrada'}{s.createdAt ? ` • ${new Date(s.createdAt).toLocaleString('pt-BR')}` : ''}</p>
+                          {s.notes ? <p className="text-xs text-gray-500 mt-1 truncate">{s.notes}</p> : null}
+                        </div>
+                        <button onClick={()=>void deleteFocusSession(s)} className="text-gray-500 hover:text-red-300 p-1" title="Excluir"><Trash2 className="w-4 h-4" /></button>
+                      </div>
+                    ))}
+                    {focusSessions.length === 0 && <p className="text-sm text-gray-500 py-6 text-center">Nenhuma sessão de foco ainda.</p>}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {activeTab === 'estatisticas' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Total</p><p className="text-3xl font-semibold text-white">{reminders.length}</p></div>
-              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Concluídos</p><p className="text-3xl font-semibold text-emerald-300">{completedCount}</p></div>
-              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Pendentes</p><p className="text-3xl font-semibold text-amber-300">{reminders.length - completedCount}</p></div>
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Lembretes/Eventos</p><p className="text-3xl font-semibold text-white">{reminders.length}</p><p className="text-xs text-gray-500 mt-2">{completedCount} concluídos • {reminders.length - completedCount} pendentes</p></div>
+                <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Tarefas</p><p className="text-3xl font-semibold text-white">{tasks.length}</p><p className="text-xs text-gray-500 mt-2">{tasks.filter(t=>t.completed).length} concluídas • {tasks.filter(t=>!t.completed).length} abertas</p></div>
+                <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Metas</p><p className="text-3xl font-semibold text-white">{goals.length}</p><p className="text-xs text-gray-500 mt-2">{goals.filter(g=>g.completed).length} concluídas</p></div>
+                <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6"><p className="text-xs text-gray-400 mb-2">Foco</p><p className="text-3xl font-semibold text-white">{focusSessions.reduce((acc,s)=>acc + (s.actualMinutes||0),0)} min</p><p className="text-xs text-gray-500 mt-2">{focusSessions.length} sessões • {focusSessions.filter(s=>s.completed).length} concluídas</p></div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6">
+                  <h4 className="text-sm font-semibold text-white mb-4">Resumo rápido</h4>
+                  <div className="space-y-3 text-sm">
+                    <div className="flex items-center justify-between"><span className="text-gray-400">Projetos</span><span className="text-white">{projects.length}</span></div>
+                    <div className="flex items-center justify-between"><span className="text-gray-400">Notas</span><span className="text-white">{notes.length}</span></div>
+                    <div className="flex items-center justify-between"><span className="text-gray-400">Hábitos ativos</span><span className="text-white">{habits.length}</span></div>
+                    <div className="flex items-center justify-between"><span className="text-gray-400">Hábitos feitos hoje</span><span className="text-emerald-300">{habits.filter(h=>h.completedToday).length}</span></div>
+                  </div>
+                </div>
+                <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-6">
+                  <h4 className="text-sm font-semibold text-white mb-4">Próximos lembretes/eventos</h4>
+                  <div className="space-y-3">
+                    {upcoming.slice(0,5).map((r) => (
+                      <div key={`${r.seriesId ?? r.id}-${r.reminderTime}`} className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm text-white truncate">{r.title}</p>
+                          <p className="text-xs text-gray-500 truncate">{formatDateTime(r.reminderTime)}</p>
+                        </div>
+                        <span className="text-[10px] px-2 py-1 rounded-full bg-white/5 text-gray-300 shrink-0">{r.type === 'event' ? 'Evento' : 'Lembrete'}</span>
+                      </div>
+                    ))}
+                    {upcoming.length === 0 && <p className="text-sm text-gray-500">Nenhum item futuro.</p>}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
