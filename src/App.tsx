@@ -178,6 +178,77 @@ export default function App(){
   useEffect(()=>{ if(!token) return; void fetchReminders(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
   useEffect(()=>{ const validate=async()=>{ if(!token) return; try{ const r=await api('/api/auth/me'); if(!r.ok) throw new Error('unauthorized'); const me=(await r.json()) as AuthUser; setUser(me); localStorage.setItem('lumi_user', JSON.stringify(me)); } catch { /* api() handles 401 */ } }; void validate(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[]);
 
+  const notifyNow = async (titleText: string, body: string) => {
+    try {
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      // Prefer service worker notification (works better for PWA)
+      const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+      if (reg) {
+        await reg.showNotification(titleText, { body, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: titleText + body, renotify: false });
+      } else {
+        new Notification(titleText, { body, icon: '/icons/icon-192.png' });
+      }
+    } catch (e) { console.warn('Notification failed', e); }
+  };
+
+  const requestNotificationPermission = async () => {
+    if (!('Notification' in window)) { setNotificationPermission('unsupported'); setStatus('error', 'Notificações não são suportadas neste dispositivo/navegador.'); return; }
+    const perm = await Notification.requestPermission();
+    setNotificationPermission(perm);
+    if (perm === 'granted') {
+      localStorage.setItem('lumi_notifications_enabled', '1');
+      setNotificationsEnabled(true);
+      setStatus('ok', 'Notificações ativadas.');
+      await notifyNow('Lumi', 'Notificações ativadas com sucesso.');
+    } else {
+      localStorage.setItem('lumi_notifications_enabled', '0');
+      setNotificationsEnabled(false);
+      setStatus('error', 'Permissão de notificação não concedida.');
+    }
+  };
+
+  const testNotification = async () => {
+    if (!('Notification' in window)) { setStatus('error', 'Notificações não suportadas neste navegador.'); return; }
+    if (Notification.permission !== 'granted') { await requestNotificationPermission(); return; }
+    await notifyNow('Lumi', 'Teste de notificação funcionando ✅');
+    setStatus('ok', 'Notificação de teste enviada.');
+  };
+
+  useEffect(() => {
+    if (!notificationsEnabled || notificationPermission !== 'granted') return;
+    const seenKey = 'lumi_notified_keys';
+    const readSeen = (): Record<string, number> => { try { return JSON.parse(localStorage.getItem(seenKey) || '{}'); } catch { return {}; } };
+    const writeSeen = (v: Record<string, number>) => localStorage.setItem(seenKey, JSON.stringify(v));
+    const check = () => {
+      const now = Date.now();
+      const seen = readSeen();
+      // cleanup old keys
+      for (const k of Object.keys(seen)) { if (now - seen[k] > 7*24*60*60*1000) delete seen[k]; }
+      const windowMs = 2 * 60 * 1000; // notify when within 2 minutes
+      for (let i=0;i<14;i++) {
+        const d = addDays(new Date(), i);
+        for (const item of remindersForDate(reminders, d)) {
+          if (item.completed) continue;
+          const t = new Date(item.reminderTime).getTime();
+          if (Number.isNaN(t)) continue;
+          const diff = t - now;
+          if (diff <= windowMs && diff >= -60000) { // due now or within 2 min, or just passed 1 min
+            const key = `${item.seriesId ?? item.id ?? item.title}|${item.reminderTime}`;
+            if (seen[key]) continue;
+            const label = item.type === 'event' ? 'Evento' : 'Lembrete';
+            const when = formatTime(item.reminderTime);
+            void notifyNow(`${label}: ${item.title}`, `${when}${item.category ? ' • ' + item.category : ''}${item.description ? ' — ' + item.description : ''}`);
+            seen[key] = now;
+          }
+        }
+      }
+      writeSeen(seen);
+    };
+    check();
+    const id = setInterval(check, 30000);
+    return () => clearInterval(id);
+  }, [notificationsEnabled, notificationPermission, reminders]);
+
   const handleAuth = async (e:React.FormEvent)=>{
     e.preventDefault(); setAuthError(null); setIsAuthLoading(true);
     try{
@@ -805,6 +876,17 @@ export default function App(){
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input type="text" value={apiUrl} onChange={(e) => { const v = e.target.value; setApiUrl(v); localStorage.setItem('lumi_api_url', normalizeApiUrl(v)); }} className="flex-1 bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-gray-200 focus:outline-none focus:border-[#792BFF]" />
                     <button onClick={() => void fetchReminders()} className="px-4 py-2.5 bg-[#792BFF] text-white rounded-xl text-sm font-medium hover:bg-[#6a22e6]">Testar conexão</button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between p-4 rounded-2xl bg-white/[0.03] border border-white/6 gap-4">
+                  <div>
+                    <h4 className="text-sm font-medium text-white">Notificações (Windows/PWA)</h4>
+                    <p className="text-xs text-gray-400 mt-1">Receba alertas reais dos seus lembretes/eventos quando estiverem próximos. Funciona no navegador/PWA com permissão concedida.</p>
+                    <p className="text-[11px] text-gray-500 mt-1">Status: {notificationPermission === 'unsupported' ? 'não suportado neste navegador' : notificationPermission === 'granted' ? (notificationsEnabled ? 'ativo' : 'permissão concedida, desativado') : notificationPermission === 'denied' ? 'bloqueado no navegador' : 'não solicitado'}</p>
+                  </div>
+                  <div className="flex gap-2 flex-wrap justify-end">
+                    <button onClick={() => void testNotification()} className="text-sm px-3 py-2 rounded-xl bg-white/5 text-gray-200 hover:bg-white/10">Testar</button>
+                    <button onClick={() => { if (notificationPermission !== 'granted') { void requestNotificationPermission(); } else { const next = !notificationsEnabled; setNotificationsEnabled(next); localStorage.setItem('lumi_notifications_enabled', next ? '1' : '0'); setStatus('ok', next ? 'Notificações ativadas.' : 'Notificações desativadas.'); } }} className={`text-sm px-3 py-2 rounded-xl font-medium ${notificationsEnabled && notificationPermission==='granted' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-[#792BFF] text-white hover:bg-[#6a22e6]'}`}>{notificationsEnabled && notificationPermission==='granted' ? 'Ativo' : 'Ativar'}</button>
                   </div>
                 </div>
                 <div className="flex items-center justify-between p-4 rounded-2xl bg-white/[0.03] border border-white/6 gap-4">
