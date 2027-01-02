@@ -486,6 +486,7 @@ export default function App(){
       const r = await api(`/api/tasks/${t.id}/complete`, { method:'PATCH', body: JSON.stringify({ completed: !t.completed }) });
       const d = await r.json().catch(()=> ({}));
       if (!r.ok) throw new Error(String((d && d.message) || `HTTP ${r.status}`));
+      setStatus('ok', !t.completed ? 'Tarefa concluída.' : 'Tarefa reaberta.');
       await fetchTasks(true);
       await fetchProjects(true);
     } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao atualizar tarefa.'); }
