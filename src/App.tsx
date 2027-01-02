@@ -25,8 +25,8 @@ type ItemType = 'reminder' | 'event';
 type RecurrenceType = 'none' | 'weekly';
 interface Reminder { id?: number; title: string; description: string; reminderTime: string; endTime?: string | null; completed: boolean; createdBy?: string; color?: string; type?: ItemType; category?: string; recurrenceType?: RecurrenceType; recurrenceDays?: string | null; recurrenceUntil?: string | null; excludedDates?: string | null; }
 type DisplayItem = Reminder & { occurrenceDate?: string; isOccurrence?: boolean; seriesId?: number; };
-interface Project { id: number; name: string; tasksCount: number; completedCount: number; progress: number; color: string; }
-interface TaskItem { id?: number; title: string; description?: string; completed: boolean; dueDate?: string | null; priority?: 'low'|'medium'|'high'; category?: string | null; color?: string | null; }
+interface Project { id?: number; name: string; description?: string | null; color?: string | null; status?: string; tasksCount?: number; completedCount?: number; progress?: number; }
+interface TaskItem { id?: number; title: string; description?: string; completed: boolean; dueDate?: string | null; priority?: 'low'|'medium'|'high'; category?: string | null; color?: string | null; projectId?: number | null; }
 interface AuthUser { id: string; email: string; name: string; }
 interface AuthResponse { token: string; user: AuthUser; }
 
@@ -159,15 +159,19 @@ export default function App(){
   const [taskPriority,setTaskPriority]=useState<'low'|'medium'|'high'>('medium');
   const [taskCategory,setTaskCategory]=useState('Pessoal');
   const [taskColor,setTaskColor]=useState(COLOR_OPTIONS[1]);
+  const [taskProjectId,setTaskProjectId]=useState<number | ''>('');
   const [editingTaskId,setEditingTaskId]=useState<number|null>(null);
   const [taskFilter,setTaskFilter]=useState<'all'|'open'|'done'>('all');
 
-  const projects: Project[] = [
-    {id:1,name:'Estudos',tasksCount:12,completedCount:9,progress:75,color:'#792BFF'},
-    {id:2,name:'Treinos',tasksCount:8,completedCount:5,progress:63,color:'#22C55E'},
-    {id:3,name:'Trabalho',tasksCount:10,completedCount:2,progress:20,color:'#3B82F6'},
-    {id:4,name:'Vida Pessoal',tasksCount:6,completedCount:1,progress:17,color:'#F59E0B'},
-  ];
+  // Projects (CRUD real)
+  const [projects,setProjects]=useState<Project[]>([]);
+  const [isLoadingProjects,setIsLoadingProjects]=useState(false);
+  const [projectName,setProjectName]=useState('');
+  const [projectDescription,setProjectDescription]=useState('');
+  const [projectColor,setProjectColor]=useState(COLOR_OPTIONS[1]);
+  const [editingProjectId,setEditingProjectId]=useState<number|null>(null);
+
+  // projects loaded from API
 
   const api = async (path:string, init:RequestInit={}) => {
     const headers = new Headers(init.headers || {});
@@ -189,7 +193,7 @@ export default function App(){
   const changeTab = (tabId:TabId)=>{ setActiveTab(tabId); window.location.hash = tabId; setMobileNavOpen(false); };
   const setStatus = (kind:'ok'|'error'|'info', message:string|null)=>{ setStatusKind(kind); setStatusMessage(message); };
   const saveSession = (nextToken:string,nextUser:AuthUser)=>{ localStorage.setItem('lumi_token',nextToken); localStorage.setItem('lumi_user',JSON.stringify(nextUser)); setToken(nextToken); setUser(nextUser); };
-  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
+  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setProjects([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
 
   const fetchNotionStatus = async ()=>{ try{ const r=await fetch(`${normalizeApiUrl(apiUrl)}/api/integrations/notion/status`); if(!r.ok) return; const d=await r.json(); setNotionStatus({configured: !!d.configured, message:String(d.message||'')}); } catch { /* optional */ } };
 
@@ -204,6 +208,19 @@ export default function App(){
     } catch(error){
       if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar tarefas.'; setStatus('error', msg); }
     } finally { if(!silent) setIsLoadingTasks(false); }
+  };
+
+  const fetchProjects = async (silent=false)=>{
+    if(!token){ setProjects([]); setIsLoadingProjects(false); return; }
+    if(!silent) setIsLoadingProjects(true);
+    try{
+      const r = await api('/api/projects');
+      if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      setProjects(Array.isArray(data)?data:[]);
+    } catch(error){
+      if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar projetos.'; setStatus('error', msg); }
+    } finally { if(!silent) setIsLoadingProjects(false); }
   };
   const syncNotionNow = async ()=>{
     if(!token){ setStatus('error','Faça login para sincronizar com o Notion.'); return; }
@@ -232,6 +249,7 @@ export default function App(){
       if(!silent) setStatus('ok','Sincronizado com o servidor.');
       void fetchNotionStatus();
       void fetchTasks(true);
+      void fetchProjects(true);
     } catch(error){
       const msg = error instanceof Error ? error.message : 'Erro ao conectar.';
       setIsCloudConnected(false);
@@ -241,7 +259,7 @@ export default function App(){
   };
 
   useEffect(()=>{ void fetchNotionStatus(); },[apiUrl]);
-  useEffect(()=>{ if(!token) { setTasks([]); return; } void fetchReminders(); void fetchTasks(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
+  useEffect(()=>{ if(!token) { setTasks([]); setProjects([]); return; } void fetchReminders(); void fetchTasks(); void fetchProjects(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
   useEffect(()=>{ const validate=async()=>{ if(!token) return; try{ const r=await api('/api/auth/me'); if(!r.ok) throw new Error('unauthorized'); const me=(await r.json()) as AuthUser; setUser(me); localStorage.setItem('lumi_user', JSON.stringify(me)); } catch { /* api() handles 401 */ } }; void validate(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[]);
 
   const notifyNow = async (titleText: string, body: string) => {
@@ -331,6 +349,34 @@ export default function App(){
     return () => clearInterval(id);
   }, [notificationsEnabled, notificationPermission, reminders]);
 
+
+  const resetProjectForm = () => { setEditingProjectId(null); setProjectName(''); setProjectDescription(''); setProjectColor(COLOR_OPTIONS[1]); };
+  const openEditProject = (p: Project) => { setEditingProjectId(p.id ?? null); setProjectName(p.name || ''); setProjectDescription(p.description || ''); setProjectColor(p.color || COLOR_OPTIONS[1]); };
+  const saveProject = async () => {
+    if (!projectName.trim()) { setStatus('error','Informe o nome do projeto.'); return; }
+    if (!token) { setStatus('error','Faça login para salvar projetos.'); return; }
+    const payload = { name: projectName.trim(), description: projectDescription.trim() || null, color: projectColor, status: 'active' };
+    try {
+      const isEdit = !!editingProjectId;
+      const r = await api(isEdit ? `/api/projects/${editingProjectId}` : '/api/projects', { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      const d = await r.json().catch(()=> ({}));
+      if (!r.ok) throw new Error(String((d && d.message) || `HTTP ${r.status}`));
+      setStatus('ok', isEdit ? 'Projeto atualizado.' : 'Projeto criado.');
+      resetProjectForm();
+      await fetchProjects(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao salvar projeto.'); }
+  };
+  const deleteProject = async (p: Project) => {
+    if (!p.id) return;
+    if (!confirm('Excluir este projeto? As tarefas vinculadas vão continuar existindo (sem projeto).')) return;
+    try {
+      const r = await api(`/api/projects/${p.id}`, { method:'DELETE' });
+      if (!r.ok && r.status !== 204) throw new Error(`HTTP ${r.status}`);
+      setStatus('ok','Projeto excluído.');
+      if (editingProjectId === p.id) resetProjectForm();
+      await fetchProjects(true); await fetchTasks(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao excluir projeto.'); }
+  };
   const handleAuth = async (e:React.FormEvent)=>{
     e.preventDefault(); setAuthError(null); setIsAuthLoading(true);
     try{
@@ -975,6 +1021,13 @@ export default function App(){
                       {['Pessoal','Estudos','Treino','Trabalho','Saúde','Igreja','Outro'].map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </label>
+                  <label className="block sm:col-span-3 md:col-span-1">
+                    <span className="text-xs text-gray-400 mb-1 block">Projeto (opcional)</span>
+                    <select value={taskProjectId} onChange={(e)=>setTaskProjectId(e.target.value === '' ? '' : Number(e.target.value))} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40">
+                      <option value="">Sem projeto</option>
+                      {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </label>
                   <label className="block">
                     <span className="text-xs text-gray-400 mb-1 block">Cor</span>
                     <div className="flex gap-2 flex-wrap pt-1">
@@ -1013,6 +1066,7 @@ export default function App(){
                             <p className={`text-sm font-medium ${t.completed ? 'line-through text-gray-500' : 'text-white'}`}>{t.title}</p>
                             <p className="text-xs text-gray-400 mt-0.5">
                               {(t.category || 'Sem categoria')} • {t.priority === 'high' ? 'Alta' : t.priority === 'low' ? 'Baixa' : 'Média'}
+                              {t.projectId ? ` • ${projects.find(p=>p.id===t.projectId)?.name || 'Projeto'}` : ''}
                               {t.dueDate ? ` • ${new Date(t.dueDate + 'T00:00:00').toLocaleDateString('pt-BR')}` : ''}
                             </p>
                             {t.description ? <p className="text-xs text-gray-500 mt-1 truncate">{t.description}</p> : null}
@@ -1035,20 +1089,66 @@ export default function App(){
 
           {activeTab === 'projetos' && (
             <div className="space-y-4">
-              <p className="text-xs uppercase tracking-[0.18em] text-purple-300/70">Projetos</p>
-              <h3 className="text-2xl font-semibold text-white">Áreas da sua vida</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {projects.map((p) => (
-                  <div key={p.id} className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-5">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-3"><span className="w-3 h-3 rounded-full" style={{ backgroundColor: p.color }} /><h4 className="font-semibold text-white">{p.name}</h4></div>
-                      <span className="text-sm text-gray-400">{p.progress}%</span>
-                    </div>
-                    <p className="text-xs text-gray-400 mb-4">{p.completedCount} de {p.tasksCount} tarefas concluídas</p>
-                    <div className="h-2 rounded-full bg-white/6 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${p.progress}%`, backgroundColor: p.color }} /></div>
-                  </div>
-                ))}
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.18em] text-purple-300/70 mb-2">Projetos</p>
+                  <h3 className="text-2xl font-semibold text-white">Projetos (CRUD real)</h3>
+                  <p className="text-sm text-gray-400 mt-1">Organize tarefas por projeto. Progresso calculado pelas tarefas vinculadas.</p>
+                </div>
+                <button onClick={resetProjectForm} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/10 bg-white/[0.03] text-white text-sm font-medium">Novo projeto</button>
               </div>
+
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-5 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Nome do projeto *</span>
+                    <input value={projectName} onChange={(e)=>setProjectName(e.target.value)} placeholder="Ex.: Estudos Java" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Cor</span>
+                    <div className="flex gap-2 flex-wrap pt-1">
+                      {COLOR_OPTIONS.map(c => (
+                        <button key={c} type="button" onClick={()=>setProjectColor(c)} className={`w-7 h-7 rounded-full border ${projectColor===c ? 'border-white scale-110' : 'border-white/10'}`} style={{backgroundColor:c}} />
+                      ))}
+                    </div>
+                  </label>
+                </div>
+                <label className="block">
+                  <span className="text-xs text-gray-400 mb-1 block">Descrição</span>
+                  <textarea value={projectDescription} onChange={(e)=>setProjectDescription(e.target.value)} rows={2} placeholder="Objetivo do projeto (opcional)" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40 resize-none" />
+                </label>
+                <div className="flex gap-2 flex-wrap">
+                  <button onClick={()=>void saveProject()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#792BFF] hover:bg-[#6a22e6] text-white text-sm font-medium"><Plus className="w-4 h-4" /> {editingProjectId ? 'Salvar projeto' : 'Criar projeto'}</button>
+                  {editingProjectId && <button onClick={resetProjectForm} className="px-4 py-2.5 rounded-xl border border-white/10 text-sm text-gray-300 hover:text-white">Cancelar edição</button>}
+                </div>
+              </div>
+
+              {isLoadingProjects ? <p className="text-sm text-gray-500 py-8 text-center">Carregando projetos...</p> : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {projects.map((p) => (
+                    <div key={p.id ?? p.name} className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-5">
+                      <div className="flex items-start justify-between gap-3 mb-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-3"><span className="w-3 h-3 rounded-full" style={{ backgroundColor: p.color || '#792BFF' }} /><h4 className="font-semibold text-white truncate">{p.name}</h4></div>
+                          {p.description ? <p className="text-xs text-gray-400 mt-2 line-clamp-2">{p.description}</p> : null}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button onClick={()=>openEditProject(p)} className="text-gray-500 hover:text-white px-2 py-1 text-xs rounded-lg hover:bg-white/5">Editar</button>
+                          <button onClick={()=>void deleteProject(p)} className="text-gray-500 hover:text-red-300 p-1" title="Excluir"><Trash2 className="w-4 h-4" /></button>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between mb-2">
+                        <p className="text-xs text-gray-400">{p.completedCount ?? 0} de {p.tasksCount ?? 0} tarefas concluídas</p>
+                        <span className="text-sm text-gray-400">{p.progress ?? 0}%</span>
+                      </div>
+                      <div className="h-2 rounded-full bg-white/6 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${p.progress ?? 0}%`, backgroundColor: p.color || '#792BFF' }} /></div>
+                    </div>
+                  ))}
+                  {projects.length === 0 && (
+                    <div className="md:col-span-2 bg-[#121A2B]/60 border border-white/8 rounded-3xl p-8 text-center text-sm text-gray-500">Nenhum projeto ainda. Crie um projeto e vincule tarefas a ele.</div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
