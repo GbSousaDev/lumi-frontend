@@ -1,4 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
+
+async function sendTauriNotification(title: string, body: string) {
+  try {
+    const w = window as any;
+    // Tauri v2 plugin-notification JS API if injected/bundled
+    if (w.__TAURI__?.notification) {
+      const n = w.__TAURI__.notification;
+      let granted = await n.isPermissionGranted?.();
+      if (!granted && n.requestPermission) {
+        const perm = await n.requestPermission();
+        granted = perm === 'granted';
+      }
+      if (granted && n.sendNotification) { n.sendNotification({ title, body }); return true; }
+    }
+  } catch {}
+  return false;
+}
 import {
   BarChart3, Bell, Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Cloud,
   FolderKanban, LogOut, Menu, Palette, Plus, Search, Settings, Sparkles, Target, Trash2, X
@@ -124,8 +141,12 @@ export default function App(){
   const [selectedDate,setSelectedDate]=useState(()=>new Date());
   const [calendarView,setCalendarView]=useState<'month'|'week'|'day'>('week');
   const [searchQuery,setSearchQuery]=useState(''); const [showSearch,setShowSearch]=useState(false); const [showNotifications,setShowNotifications]=useState(false);
-  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported');
+  const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI__;
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : (isTauri ? 'granted' : 'unsupported'));
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => localStorage.getItem('lumi_notifications_enabled') === '1');
+  const [selectionMode,setSelectionMode]=useState(false);
+  const [selectedIds,setSelectedIds]=useState<Set<number>>(new Set());
+  const [bulkEditQueue,setBulkEditQueue]=useState<number[]>([]);
 
   const projects: Project[] = [
     {id:1,name:'Estudos',tasksCount:12,completedCount:9,progress:75,color:'#792BFF'},
@@ -182,6 +203,9 @@ export default function App(){
 
   const notifyNow = async (titleText: string, body: string) => {
     try {
+      // Desktop (Tauri): native notification
+      const sentNative = await sendTauriNotification(titleText, body);
+      if (sentNative) return;
       if (!('Notification' in window) || Notification.permission !== 'granted') return;
       // Prefer service worker notification (works better for PWA)
       const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
@@ -194,6 +218,14 @@ export default function App(){
   };
 
   const requestNotificationPermission = async () => {
+    if (isTauri) {
+      localStorage.setItem('lumi_notifications_enabled', '1');
+      setNotificationsEnabled(true);
+      setNotificationPermission('granted');
+      setStatus('ok', 'Notificações ativadas (desktop).');
+      await notifyNow('Lumi', 'Notificações ativadas com sucesso.');
+      return;
+    }
     if (!('Notification' in window)) { setNotificationPermission('unsupported'); setStatus('error', 'Notificações não são suportadas neste dispositivo/navegador.'); return; }
     const perm = await Notification.requestPermission();
     setNotificationPermission(perm);
@@ -210,6 +242,11 @@ export default function App(){
   };
 
   const testNotification = async () => {
+    if (isTauri) {
+      await notifyNow('Lumi', 'Teste de notificação funcionando ✅');
+      setStatus('ok', 'Notificação de teste enviada (desktop).');
+      return;
+    }
     if (!('Notification' in window)) { setStatus('error', 'Notificações não suportadas neste navegador.'); return; }
     if (Notification.permission !== 'granted') { await requestNotificationPermission(); return; }
     await notifyNow('Lumi', 'Teste de notificação funcionando ✅');
@@ -335,6 +372,14 @@ export default function App(){
       setTitle(''); setDescription(''); setIsModalOpen(false); setEditingId(null); setEditingOccurrenceDate(null);
       setStatus('ok', isEdit ? 'Item atualizado.' : (itemType==='event' ? 'Evento salvo no servidor.' : 'Lembrete salvo no servidor.'));
       await fetchReminders(true);
+      if (bulkEditQueue.length > 0) {
+        const [nextId, ...rest] = bulkEditQueue;
+        setBulkEditQueue(rest);
+        const next = (await (async()=>{ try{ const rr=await api('/api/reminders'); if(rr.ok) return await rr.json(); }catch{} return null; })()) as Reminder[] | null;
+        const list = Array.isArray(next) ? next : reminders;
+        const item = list.find((r:any)=>r.id===nextId);
+        if (item) { setTimeout(()=>openEditItem(item as DisplayItem), 150); }
+      }
     } catch(error){ const msg = error instanceof Error ? error.message : 'Falha ao salvar.'; setStatus('error', msg.includes('Sessão expirada') ? msg : 'Falha ao salvar no servidor. Nada foi marcado como salvo.'); }
     finally { setIsSaving(false); }
   };
@@ -357,6 +402,38 @@ export default function App(){
       const msg = error instanceof Error ? error.message : 'Falha ao atualizar recorrência.';
       setStatus('error', msg);
     }
+  };
+
+  const toggleSelection = (id?:number) => {
+    if(!id) return;
+    setSelectedIds(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  };
+  const clearSelection = () => { setSelectedIds(new Set()); setSelectionMode(false); setBulkEditQueue([]); };
+  const selectAllVisible = (items: DisplayItem[]) => {
+    const ids = items.map(i=>i.id).filter((v):v is number => typeof v === 'number');
+    setSelectedIds(new Set(ids));
+  };
+  const bulkDelete = async () => {
+    const ids = Array.from(selectedIds);
+    if(ids.length===0) return;
+    if(!confirm(`Excluir ${ids.length} item(ns)? Essa ação não pode ser desfeita.`)) return;
+    const before = reminders;
+    setReminders(prev => prev.filter(r => !r.id || !selectedIds.has(r.id)));
+    let ok = 0; let fail = 0;
+    for (const id of ids) {
+      try { const r = await api(`/api/reminders/${id}`, { method:'DELETE' }); if(!r.ok && r.status!==204) throw new Error(); ok++; }
+      catch { fail++; }
+    }
+    if (fail>0) { setStatus('error', `${ok} excluído(s), ${fail} falharam. Recarregando lista.`); await fetchReminders(true); }
+    else { setStatus('ok', `${ok} item(ns) excluído(s).`); }
+    clearSelection();
+  };
+  const startBulkEdit = () => {
+    const ids = Array.from(selectedIds);
+    if(ids.length===0) return;
+    setBulkEditQueue(ids.slice(1));
+    const first = reminders.find(r=>r.id===ids[0]);
+    if (first) { setSelectionMode(false); openEditItem(first as DisplayItem); }
   };
 
   const handleDelete = async (item?: DisplayItem | number)=>{
@@ -651,14 +728,14 @@ export default function App(){
                       {remindersForDay(selectedDate).length === 0 ? (
                         <p className="text-sm text-gray-500 py-4">Nenhum item neste dia.</p>
                       ) : remindersForDay(selectedDate).map((r)=> (
-                        <div key={r.id ?? r.title+r.reminderTime} className="flex items-start gap-3">
+                        <button type="button" key={r.id ?? r.title+r.reminderTime} onClick={() => openEditItem(r as any)} className="w-full flex items-start gap-3 text-left hover:bg-white/[0.02] rounded-lg p-1 -m-1">
                           <span className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0" style={{backgroundColor:r.color||'#792BFF'}} />
                           <div className="min-w-0 flex-1">
                             <p className={`text-sm ${r.completed ? 'line-through text-gray-500' : 'text-white'}`}>{r.title}</p>
-                            <p className="text-xs text-gray-400">{formatTime(r.reminderTime)} ? {(r.category||'Geral')}</p>
+                            <p className="text-xs text-gray-400">{formatRange(r.reminderTime, r.endTime)} • {(r.category||'Geral')}</p>
                           </div>
                           <span className={`text-[10px] px-2 py-0.5 rounded-full border ${r.type==='event' ? 'border-blue-400/30 text-blue-300' : 'border-purple-400/30 text-purple-300'}`}>{r.type==='event'?'Evento':'Lembrete'}</span>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -686,7 +763,7 @@ export default function App(){
 
                   {calendarView === 'month' && (
                     <div>
-                      <div className="grid grid-cols-7 gap-2 text-center text-[11px] sm:text-xs text-gray-500 mb-2">{['Seg','Ter','Qua','Qui','Sex','S?b','Dom'].map(d => <div key={d} className="py-2">{d}</div>)}</div>
+                      <div className="grid grid-cols-7 gap-2 text-center text-[11px] sm:text-xs text-gray-500 mb-2">{['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'].map(d => <div key={d} className="py-2">{d}</div>)}</div>
                       <div className="grid grid-cols-7 gap-2">
                         {monthGrid.map((day, i) => {
                           const inMonth = day.getMonth() === calendarMonth.getMonth();
@@ -789,9 +866,9 @@ export default function App(){
                             <div key={r.id ?? r.title+r.reminderTime} className="p-3 rounded-xl border flex items-start justify-between gap-3" style={{ borderColor: hexToRgba(r.color || '#792BFF',0.35), backgroundColor: hexToRgba(r.color || '#792BFF',0.1) }}>
                               <div className="min-w-0">
                                 <p className="text-sm text-white truncate">{r.title} {r.recurrenceType==='weekly' && <span className="ml-1 text-[10px] text-purple-300/80">↻</span>}</p>
-                                <p className="text-xs text-gray-400">{formatTime(r.reminderTime)} ? {(r.category||'Geral')} ? {r.type==='event'?'Evento':'Lembrete'}</p>
+                                <p className="text-xs text-gray-400">{formatRange(r.reminderTime, r.endTime)} • {(r.category||'Geral')} • {r.type==='event'?'Evento':'Lembrete'}</p>
                               </div>
-                              <button onClick={() => void handleDelete(r)} className="text-gray-400 hover:text-red-300 p-1"><Trash2 className="w-4 h-4" /></button>
+                              <div className="flex items-center gap-1"><button onClick={() => openEditItem(r as any)} className="text-gray-400 hover:text-white px-1.5 py-1 text-[11px] rounded">Editar</button><button onClick={() => { if(confirm('Excluir/pular este item?')) void handleDelete(r as any); }} className="text-gray-400 hover:text-red-300 p-1" title="Excluir"><Trash2 className="w-4 h-4" /></button></div>
                             </div>
                           ))}
                         </div>
@@ -810,24 +887,41 @@ export default function App(){
                   <p className="text-xs uppercase tracking-[0.18em] text-purple-300/70 mb-2">Tarefas</p>
                   <h3 className="text-2xl font-semibold text-white">Seus lembretes e eventos</h3>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex gap-2 flex-wrap">
+                  <button onClick={() => { setSelectionMode(v=>!v); setSelectedIds(new Set()); }} className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${selectionMode ? 'bg-purple-500/15 border-purple-400/30 text-purple-200' : 'border-white/10 bg-white/[0.03] text-white'}`}>{selectionMode ? 'Cancelar seleção' : 'Selecionar'}</button>
                   <button onClick={() => openNewReminder(selectedDate,'event')} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/10 bg-white/[0.03] text-white text-sm font-medium">+ Evento</button>
                   <button onClick={() => openNewReminder(selectedDate,'reminder')} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#792BFF] hover:bg-[#6a22e6] text-white text-sm font-medium"><Plus className="w-4 h-4" /> Lembrete</button>
                 </div>
               </div>
+              {selectionMode && (
+                <div className="bg-[#121A2B]/85 border border-purple-500/20 rounded-2xl p-3 flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-gray-300 mr-2">{selectedIds.size} selecionado(s)</span>
+                  <button onClick={() => selectAllVisible(reminders as any)} className="px-3 py-2 rounded-lg bg-white/5 text-sm text-gray-200 hover:bg-white/10">Selecionar tudo</button>
+                  <button onClick={startBulkEdit} disabled={selectedIds.size===0} className="px-3 py-2 rounded-lg bg-white/5 text-sm text-gray-200 hover:bg-white/10 disabled:opacity-50">Editar em sequência</button>
+                  <button onClick={() => void bulkDelete()} disabled={selectedIds.size===0} className="px-3 py-2 rounded-lg bg-red-500/10 text-sm text-red-200 hover:bg-red-500/15 disabled:opacity-50">Excluir selecionados</button>
+                  <button onClick={clearSelection} className="px-3 py-2 rounded-lg text-sm text-gray-400 hover:text-white">Limpar</button>
+                </div>
+              )}
               <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-5 space-y-3">
                 {reminders.length === 0 ? <p className="text-sm text-gray-500 py-10 text-center">Nenhum item ainda.</p> : reminders.map((r) => (
-                  <div key={r.id ?? r.title+r.reminderTime} className="p-4 rounded-2xl bg-[#0D1526]/70 border border-white/6 flex items-start justify-between gap-3">
+                  <div key={r.id ?? r.title+r.reminderTime} className={`p-4 rounded-2xl border flex items-start justify-between gap-3 ${selectionMode && r.id && selectedIds.has(r.id) ? 'border-purple-400/40 bg-purple-500/10' : 'bg-[#0D1526]/70 border-white/6'}`}>
                     <div className="flex items-start gap-3 min-w-0">
-                      <input type="checkbox" checked={!!r.completed} onChange={() => void toggleComplete(r as any)} className="mt-1 w-4 h-4 accent-[#792BFF]" />
+                      {selectionMode ? (
+                        <input type="checkbox" checked={!!r.id && selectedIds.has(r.id)} onChange={() => toggleSelection(r.id)} className="mt-1 w-4 h-4 accent-[#792BFF]" />
+                      ) : (
+                        <input type="checkbox" checked={!!r.completed} onChange={() => void toggleComplete(r as any)} className="mt-1 w-4 h-4 accent-[#792BFF]" />
+                      )}
                       <span className="w-2.5 h-2.5 rounded-full mt-1.5" style={{ backgroundColor: r.color || '#792BFF' }} />
-                      <div className="min-w-0">
-                        <p className={`text-sm font-medium ${r.completed ? 'line-through text-gray-500' : 'text-white'}`}>{r.title}</p>
-                        <p className="text-xs text-gray-400 mt-0.5">{r.type==='event'?'Evento':'Lembrete'} ? {(r.category||'Geral')} ? {formatDateTime(r.reminderTime)}</p>
+                      <button type="button" onClick={() => selectionMode ? toggleSelection(r.id) : openEditItem(r as any)} className="min-w-0 text-left">
+                        <p className={`text-sm font-medium ${r.completed ? 'line-through text-gray-500' : 'text-white'}`}>{r.title} {r.recurrenceType==='weekly' && <span className="ml-1 text-[10px] text-purple-300/80">↻ semanal</span>}</p>
+                        <p className="text-xs text-gray-400 mt-0.5">{r.type==='event'?'Evento':'Lembrete'} • {(r.category||'Geral')} • {formatRange(r.reminderTime, r.endTime)}</p>
                         {r.description ? <p className="text-xs text-gray-500 mt-1 truncate">{r.description}</p> : null}
-                      </div>
+                      </button>
                     </div>
-                    <button onClick={() => void handleDelete(r)} className="text-gray-500 hover:text-red-300 p-1"><Trash2 className="w-4 h-4" /></button>
+                    <div className="flex items-center gap-1">
+                      {!selectionMode && <button onClick={() => openEditItem(r as any)} className="text-gray-500 hover:text-white px-2 py-1 text-xs rounded-lg hover:bg-white/5">Editar</button>}
+                      <button onClick={() => { if(confirm('Excluir este item?')) void handleDelete(r as any); }} className="text-gray-500 hover:text-red-300 p-1" title="Excluir"><Trash2 className="w-4 h-4" /></button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -917,7 +1011,7 @@ export default function App(){
                 <p className="text-xs uppercase tracking-[0.16em] text-purple-300/70 mb-1">Novo</p>
                 <h3 className="text-lg font-semibold text-white flex items-center gap-2"><Sparkles className="w-4 h-4 text-[#A78BFA]" /> {editingId ? 'Editar' : 'Criar'} {itemType === 'event' ? 'evento' : 'lembrete'}</h3>
               </div>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-white p-2 rounded-xl hover:bg-white/5"><X className="w-4 h-4" /></button>
+              <button onClick={() => { setIsModalOpen(false); setBulkEditQueue([]); setEditingOccurrenceDate(null); }} className="text-gray-400 hover:text-white p-2 rounded-xl hover:bg-white/5"><X className="w-4 h-4" /></button>
             </div>
 
             <div className="flex gap-2 mb-4 bg-[#0D1526] p-1 rounded-xl border border-white/5">
@@ -998,7 +1092,10 @@ export default function App(){
                 {editingOccurrenceDate && editingId && (
                   <button type="button" onClick={() => { const base = reminders.find(r=>r.id===editingId); if (base) void skipOccurrence({ ...base, seriesId: editingId, occurrenceDate: editingOccurrenceDate, isOccurrence: true, reminderTime: base.reminderTime }); }} className="sm:flex-none px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 font-medium text-sm hover:bg-amber-500/15">Pular este dia</button>
                 )}
-                <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 py-3 rounded-xl bg-white/[0.04] text-gray-300 font-medium text-sm hover:bg-white/[0.07]">Cancelar</button>
+                {editingId && !editingOccurrenceDate && (
+                  <button type="button" onClick={() => { const base = reminders.find(r=>r.id===editingId); if (base && confirm('Excluir este item?')) { void handleDelete(base as any); setIsModalOpen(false); } }} className="sm:flex-none px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-200 font-medium text-sm hover:bg-red-500/15">Excluir</button>
+                )}
+                <button type="button" onClick={() => { setIsModalOpen(false); setBulkEditQueue([]); setEditingOccurrenceDate(null); }} className="flex-1 py-3 rounded-xl bg-white/[0.04] text-gray-300 font-medium text-sm hover:bg-white/[0.07]">Cancelar</button>
                 <button type="submit" disabled={isSaving} className="flex-1 py-3 rounded-xl bg-[#792BFF] text-white font-medium text-sm hover:bg-[#6a22e6] shadow-[0_10px_24px_rgba(121,43,255,0.25)] disabled:opacity-60">{isSaving ? 'Salvando...' : (editingId ? 'Salvar alterações' : (itemType === 'event' ? 'Criar evento' : 'Criar lembrete'))}</button>
               </div>
             </form>
