@@ -195,6 +195,14 @@ export default function App(){
   const [editingNoteId,setEditingNoteId]=useState<number|null>(null);
   const [noteSearch,setNoteSearch]=useState('');
 
+  // Habits (CRUD real)
+  const [habits,setHabits]=useState<HabitItem[]>([]);
+  const [isLoadingHabits,setIsLoadingHabits]=useState(false);
+  const [habitName,setHabitName]=useState('');
+  const [habitDescription,setHabitDescription]=useState('');
+  const [habitColor,setHabitColor]=useState('#22C55E');
+  const [editingHabitId,setEditingHabitId]=useState<number|null>(null);
+
   // projects loaded from API
 
   const api = async (path:string, init:RequestInit={}) => {
