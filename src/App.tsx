@@ -454,6 +454,55 @@ export default function App(){
   }, [notificationsEnabled, notificationPermission, reminders]);
 
 
+  const resetTaskForm = () => { setEditingTaskId(null); setTaskTitle(''); setTaskDescription(''); setTaskDueDate(''); setTaskPriority('medium'); setTaskCategory('Pessoal'); setTaskColor(COLOR_OPTIONS[1]); setTaskProjectId(''); };
+  const openEditTask = (t: TaskItem) => { setEditingTaskId(t.id ?? null); setTaskTitle(t.title || ''); setTaskDescription(t.description || ''); setTaskDueDate(t.dueDate || ''); setTaskPriority((t.priority as any) || 'medium'); setTaskCategory(t.category || 'Pessoal'); setTaskColor(t.color || COLOR_OPTIONS[1]); setTaskProjectId((t.projectId as any) ?? ''); };
+  const saveTask = async () => {
+    if (!taskTitle.trim()) { setStatus('error','Informe o título da tarefa.'); return; }
+    if (!token) { setStatus('error','Faça login para salvar tarefas.'); return; }
+    const payload = {
+      title: taskTitle.trim(),
+      description: taskDescription.trim() || null,
+      completed: editingTaskId ? (tasks.find(x=>x.id===editingTaskId)?.completed ?? false) : false,
+      dueDate: taskDueDate || null,
+      priority: taskPriority,
+      category: taskCategory || null,
+      color: taskColor || null,
+      projectId: taskProjectId === '' ? null : Number(taskProjectId),
+    };
+    try {
+      const isEdit = !!editingTaskId;
+      const r = await api(isEdit ? `/api/tasks/${editingTaskId}` : '/api/tasks', { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      const d = await r.json().catch(()=> ({}));
+      if (!r.ok) throw new Error(String((d && d.message) || `HTTP ${r.status}`));
+      setStatus('ok', isEdit ? 'Tarefa atualizada.' : 'Tarefa criada.');
+      resetTaskForm();
+      await fetchTasks(true);
+      await fetchProjects(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao salvar tarefa.'); }
+  };
+  const toggleTaskComplete = async (t: TaskItem) => {
+    if (!t.id) return;
+    try {
+      const r = await api(`/api/tasks/${t.id}/complete`, { method:'PATCH', body: JSON.stringify({ completed: !t.completed }) });
+      const d = await r.json().catch(()=> ({}));
+      if (!r.ok) throw new Error(String((d && d.message) || `HTTP ${r.status}`));
+      await fetchTasks(true);
+      await fetchProjects(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao atualizar tarefa.'); }
+  };
+  const deleteTask = async (t: TaskItem) => {
+    if (!t.id) return;
+    if (!confirm('Excluir esta tarefa?')) return;
+    try {
+      const r = await api(`/api/tasks/${t.id}`, { method:'DELETE' });
+      if (!r.ok && r.status !== 204) throw new Error(`HTTP ${r.status}`);
+      setStatus('ok','Tarefa excluída.');
+      if (editingTaskId === t.id) resetTaskForm();
+      await fetchTasks(true);
+      await fetchProjects(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao excluir tarefa.'); }
+  };
+
   const resetProjectForm = () => { setEditingProjectId(null); setProjectName(''); setProjectDescription(''); setProjectColor(COLOR_OPTIONS[1]); };
   const openEditProject = (p: Project) => { setEditingProjectId(p.id ?? null); setProjectName(p.name || ''); setProjectDescription(p.description || ''); setProjectColor(p.color || COLOR_OPTIONS[1]); };
   const saveProject = async () => {
