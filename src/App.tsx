@@ -121,6 +121,7 @@ export default function App(){
   const [statusMessage,setStatusMessage]=useState<string|null>(null);
   const [statusKind,setStatusKind]=useState<'ok'|'error'|'info'>('info');
   const [notionStatus,setNotionStatus]=useState<{configured:boolean;message:string}|null>(null);
+  const [isNotionSyncing,setIsNotionSyncing]=useState(false);
   const [authMode,setAuthMode]=useState<'login'|'register'>('login');
   const [authName,setAuthName]=useState(''); const [authEmail,setAuthEmail]=useState(''); const [authPassword,setAuthPassword]=useState('');
   const [isAuthLoading,setIsAuthLoading]=useState(false); const [authError,setAuthError]=useState<string|null>(null);
@@ -178,6 +179,21 @@ export default function App(){
   const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
 
   const fetchNotionStatus = async ()=>{ try{ const r=await fetch(`${normalizeApiUrl(apiUrl)}/api/integrations/notion/status`); if(!r.ok) return; const d=await r.json(); setNotionStatus({configured: !!d.configured, message:String(d.message||'')}); } catch { /* optional */ } };
+  const syncNotionNow = async ()=>{
+    if(!token){ setStatus('error','Faça login para sincronizar com o Notion.'); return; }
+    setIsNotionSyncing(true);
+    try {
+      const r = await api('/api/integrations/notion/sync', { method:'POST' });
+      const d = await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(String(d?.message || `HTTP ${r.status}`));
+      setNotionStatus(prev => ({ configured: !!d.configured, message: String(d.message || prev?.message || '') }));
+      setStatus(d.failed ? 'error' : 'ok', String(d.message || 'Sincronização concluída.'));
+      await fetchNotionStatus();
+    } catch(e) {
+      const msg = e instanceof Error ? e.message : 'Falha ao sincronizar com Notion.';
+      setStatus('error', msg);
+    } finally { setIsNotionSyncing(false); }
+  };
   const fetchReminders = async (silent=false)=>{
     if(!token){ setReminders([]); setIsCloudConnected(false); setIsLoadingReminders(false); return; }
     if(!silent) setIsLoadingReminders(true);
@@ -990,8 +1006,15 @@ export default function App(){
                   <button onClick={logout} className="text-sm px-3 py-2 rounded-xl bg-white/5 text-gray-200 hover:bg-white/10">Sair</button>
                 </div>
                 <div className="flex items-center justify-between p-4 rounded-2xl bg-white/[0.03] border border-white/6 gap-4">
-                  <div><h4 className="text-sm font-medium text-white">Sincronização Notion</h4><p className="text-xs text-gray-400">{notionStatus?.message || 'Requer NOTION_API_TOKEN e NOTION_DATABASE_ID no backend.'}</p></div>
-                  <span className={`text-xs px-2.5 py-1.5 rounded-lg font-medium ${notionStatus?.configured ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>{notionStatus?.configured ? 'Configurado' : 'Pendente'}</span>
+                  <div>
+                    <h4 className="text-sm font-medium text-white">Sincronização Notion</h4>
+                    <p className="text-xs text-gray-400 mt-1">{notionStatus?.message || 'Integração real via token do Notion no backend (sem OAuth simulado). Configure NOTION_API_TOKEN e NOTION_DATABASE_ID no Render.'}</p>
+                    <p className="text-[11px] text-gray-500 mt-1">O que é real: sync dos lembretes/eventos para uma database do Notion. O que é pendente: OAuth por usuário (conectar conta Notion individualmente).</p>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap justify-end">
+                    <span className={`text-xs px-2.5 py-1.5 rounded-lg font-medium ${notionStatus?.configured ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>{notionStatus?.configured ? 'Configurado' : 'Pendente'}</span>
+                    <button onClick={() => void syncNotionNow()} disabled={isNotionSyncing || !notionStatus?.configured} className="text-sm px-3 py-2 rounded-xl bg-[#792BFF] text-white hover:bg-[#6a22e6] disabled:opacity-50">{isNotionSyncing ? 'Sincronizando...' : 'Sincronizar agora'}</button>
+                  </div>
                 </div>
               </div>
             </div>
