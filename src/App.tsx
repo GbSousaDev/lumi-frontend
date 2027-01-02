@@ -18,7 +18,7 @@ async function sendTauriNotification(title: string, body: string) {
 }
 import {
   BarChart3, Bell, Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Cloud,
-  FolderKanban, LogOut, Menu, Palette, Plus, Search, Settings, Sparkles, Target, Trash2, X
+  FolderKanban, LogOut, Menu, Palette, Plus, Search, Settings, Sparkles, StickyNote, Target, Trash2, X
 } from 'lucide-react';
 
 type ItemType = 'reminder' | 'event';
@@ -28,10 +28,11 @@ type DisplayItem = Reminder & { occurrenceDate?: string; isOccurrence?: boolean;
 interface Project { id?: number; name: string; description?: string | null; color?: string | null; status?: string; tasksCount?: number; completedCount?: number; progress?: number; }
 interface TaskItem { id?: number; title: string; description?: string; completed: boolean; dueDate?: string | null; priority?: 'low'|'medium'|'high'; category?: string | null; color?: string | null; projectId?: number | null; }
 interface GoalItem { id?: number; title: string; description?: string; targetValue?: number | null; currentValue?: number; unit?: string | null; deadline?: string | null; color?: string | null; completed: boolean; }
+interface NoteItem { id?: number; title: string; content?: string; color?: string | null; pinned?: boolean; updatedAt?: string; createdAt?: string; }
 interface AuthUser { id: string; email: string; name: string; }
 interface AuthResponse { token: string; user: AuthUser; }
 
-const VALID_TABS = ['inicio','calendario','tarefas','projetos','metas','estatisticas','configuracoes'] as const;
+const VALID_TABS = ['inicio','calendario','tarefas','projetos','metas','notas','estatisticas','configuracoes'] as const;
 type TabId = (typeof VALID_TABS)[number];
 const COLOR_OPTIONS = ['#3B82F6','#792BFF','#22C55E','#F97316','#EC4899','#EAB308','#14B8A6','#EF4444'];
 const CATEGORIES = ['Estudos','Treino','Trabalho','Vida Pessoal','Saúde','Igreja','Outro'];
@@ -184,6 +185,16 @@ export default function App(){
   const [goalColor,setGoalColor]=useState(COLOR_OPTIONS[2]);
   const [editingGoalId,setEditingGoalId]=useState<number|null>(null);
 
+  // Notes (CRUD real)
+  const [notes,setNotes]=useState<NoteItem[]>([]);
+  const [isLoadingNotes,setIsLoadingNotes]=useState(false);
+  const [noteTitle,setNoteTitle]=useState('');
+  const [noteContent,setNoteContent]=useState('');
+  const [noteColor,setNoteColor]=useState(COLOR_OPTIONS[0]);
+  const [notePinned,setNotePinned]=useState(false);
+  const [editingNoteId,setEditingNoteId]=useState<number|null>(null);
+  const [noteSearch,setNoteSearch]=useState('');
+
   // projects loaded from API
 
   const api = async (path:string, init:RequestInit={}) => {
@@ -206,7 +217,7 @@ export default function App(){
   const changeTab = (tabId:TabId)=>{ setActiveTab(tabId); window.location.hash = tabId; setMobileNavOpen(false); };
   const setStatus = (kind:'ok'|'error'|'info', message:string|null)=>{ setStatusKind(kind); setStatusMessage(message); };
   const saveSession = (nextToken:string,nextUser:AuthUser)=>{ localStorage.setItem('lumi_token',nextToken); localStorage.setItem('lumi_user',JSON.stringify(nextUser)); setToken(nextToken); setUser(nextUser); };
-  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setProjects([]); setGoals([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
+  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setProjects([]); setGoals([]); setNotes([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
 
   const fetchNotionStatus = async ()=>{ try{ const r=await fetch(`${normalizeApiUrl(apiUrl)}/api/integrations/notion/status`); if(!r.ok) return; const d=await r.json(); setNotionStatus({configured: !!d.configured, message:String(d.message||'')}); } catch { /* optional */ } };
 
@@ -248,6 +259,19 @@ export default function App(){
       if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar metas.'; setStatus('error', msg); }
     } finally { if(!silent) setIsLoadingGoals(false); }
   };
+
+  const fetchNotes = async (silent=false)=>{
+    if(!token){ setNotes([]); setIsLoadingNotes(false); return; }
+    if(!silent) setIsLoadingNotes(true);
+    try{
+      const r = await api('/api/notes');
+      if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      setNotes(Array.isArray(data)?data:[]);
+    } catch(error){
+      if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar notas.'; setStatus('error', msg); }
+    } finally { if(!silent) setIsLoadingNotes(false); }
+  };
   const syncNotionNow = async ()=>{
     if(!token){ setStatus('error','Faça login para sincronizar com o Notion.'); return; }
     setIsNotionSyncing(true);
@@ -277,6 +301,7 @@ export default function App(){
       void fetchTasks(true);
       void fetchProjects(true);
       void fetchGoals(true);
+      void fetchNotes(true);
     } catch(error){
       const msg = error instanceof Error ? error.message : 'Erro ao conectar.';
       setIsCloudConnected(false);
@@ -286,7 +311,7 @@ export default function App(){
   };
 
   useEffect(()=>{ void fetchNotionStatus(); },[apiUrl]);
-  useEffect(()=>{ if(!token) { setTasks([]); setProjects([]); setGoals([]); return; } void fetchReminders(); void fetchTasks(); void fetchProjects(); void fetchGoals(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
+  useEffect(()=>{ if(!token) { setTasks([]); setProjects([]); setGoals([]); setNotes([]); return; } void fetchReminders(); void fetchTasks(); void fetchProjects(); void fetchGoals(); void fetchNotes(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
   useEffect(()=>{ const validate=async()=>{ if(!token) return; try{ const r=await api('/api/auth/me'); if(!r.ok) throw new Error('unauthorized'); const me=(await r.json()) as AuthUser; setUser(me); localStorage.setItem('lumi_user', JSON.stringify(me)); } catch { /* api() handles 401 */ } }; void validate(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[]);
 
   const notifyNow = async (titleText: string, body: string) => {
@@ -442,6 +467,42 @@ export default function App(){
       if (editingGoalId === g.id) resetGoalForm();
       await fetchGoals(true);
     } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao excluir meta.'); }
+  };
+
+  const resetNoteForm = () => { setEditingNoteId(null); setNoteTitle(''); setNoteContent(''); setNoteColor(COLOR_OPTIONS[0]); setNotePinned(false); };
+  const openEditNote = (n: NoteItem) => { setEditingNoteId(n.id ?? null); setNoteTitle(n.title || ''); setNoteContent(n.content || ''); setNoteColor(n.color || COLOR_OPTIONS[0]); setNotePinned(!!n.pinned); };
+  const saveNote = async () => {
+    if (!noteTitle.trim()) { setStatus('error','Informe o título da nota.'); return; }
+    if (!token) { setStatus('error','Faça login para salvar notas.'); return; }
+    const payload = { title: noteTitle.trim(), content: noteContent.trim() || null, color: noteColor, pinned: notePinned };
+    try {
+      const isEdit = !!editingNoteId;
+      const r = await api(isEdit ? `/api/notes/${editingNoteId}` : '/api/notes', { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      const d = await r.json().catch(()=> ({}));
+      if (!r.ok) throw new Error(String((d && d.message) || `HTTP ${r.status}`));
+      setStatus('ok', isEdit ? 'Nota atualizada.' : 'Nota criada.');
+      resetNoteForm();
+      await fetchNotes(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao salvar nota.'); }
+  };
+  const deleteNote = async (n: NoteItem) => {
+    if (!n.id) return;
+    if (!confirm('Excluir esta nota?')) return;
+    try {
+      const r = await api(`/api/notes/${n.id}`, { method:'DELETE' });
+      if (!r.ok && r.status !== 204) throw new Error(`HTTP ${r.status}`);
+      setStatus('ok','Nota excluída.');
+      if (editingNoteId === n.id) resetNoteForm();
+      await fetchNotes(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao excluir nota.'); }
+  };
+  const toggleNotePinned = async (n: NoteItem) => {
+    if (!n.id) return;
+    try {
+      const r = await api(`/api/notes/${n.id}`, { method:'PUT', body: JSON.stringify({ title: n.title, content: n.content ?? null, color: n.color ?? '#792BFF', pinned: !n.pinned }) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await fetchNotes(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao atualizar nota.'); }
   };
   const handleAuth = async (e:React.FormEvent)=>{
     e.preventDefault(); setAuthError(null); setIsAuthLoading(true);
@@ -716,6 +777,7 @@ export default function App(){
     { id: 'tarefas', label: 'Tarefas', icon: CheckSquare },
     { id: 'projetos', label: 'Projetos', icon: FolderKanban },
     { id: 'metas', label: 'Metas', icon: Target },
+    { id: 'notas', label: 'Notas', icon: StickyNote },
     { id: 'estatisticas', label: 'Estatísticas', icon: BarChart3 },
     { id: 'configuracoes', label: 'Configurações', icon: Settings },
   ] as const;
@@ -1310,6 +1372,90 @@ export default function App(){
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {activeTab === 'notas' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.18em] text-purple-300/70 mb-2">Notas</p>
+                  <h3 className="text-2xl font-semibold text-white">Notas (CRUD real)</h3>
+                  <p className="text-sm text-gray-400 mt-1">Anotações salvas na sua conta (Supabase via API).</p>
+                </div>
+                <button onClick={resetNoteForm} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/10 bg-white/[0.03] text-white text-sm font-medium">Nova nota</button>
+              </div>
+
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-5 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Título *</span>
+                    <input value={noteTitle} onChange={(e)=>setNoteTitle(e.target.value)} placeholder="Ex.: Ideias do projeto" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Cor / Fixar</span>
+                    <div className="flex items-center gap-3 flex-wrap pt-1">
+                      <div className="flex gap-2 flex-wrap">
+                        {COLOR_OPTIONS.map(c => (
+                          <button key={c} type="button" onClick={()=>setNoteColor(c)} className={`w-7 h-7 rounded-full border ${noteColor===c ? 'border-white scale-110' : 'border-white/10'}`} style={{backgroundColor:c}} />
+                        ))}
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-sm text-gray-300 ml-auto">
+                        <input type="checkbox" checked={notePinned} onChange={(e)=>setNotePinned(e.target.checked)} className="w-4 h-4 accent-[#792BFF]" />
+                        Fixar
+                      </label>
+                    </div>
+                  </label>
+                </div>
+                <label className="block">
+                  <span className="text-xs text-gray-400 mb-1 block">Conteúdo</span>
+                  <textarea value={noteContent} onChange={(e)=>setNoteContent(e.target.value)} rows={5} placeholder="Escreva sua nota..." className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40 resize-y min-h-[120px]" />
+                </label>
+                <div className="flex gap-2 flex-wrap">
+                  <button onClick={()=>void saveNote()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#792BFF] hover:bg-[#6a22e6] text-white text-sm font-medium"><Plus className="w-4 h-4" /> {editingNoteId ? 'Salvar nota' : 'Criar nota'}</button>
+                  {editingNoteId && <button onClick={resetNoteForm} className="px-4 py-2.5 rounded-xl border border-white/10 text-sm text-gray-300 hover:text-white">Cancelar edição</button>}
+                </div>
+              </div>
+
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+                  <input value={noteSearch} onChange={(e)=>setNoteSearch(e.target.value)} placeholder="Buscar notas..." className="w-full sm:w-72 bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-purple-400/40" />
+                  <span className="text-xs text-gray-400">{notes.length} nota(s)</span>
+                </div>
+                {isLoadingNotes ? <p className="text-sm text-gray-500 py-8 text-center">Carregando notas...</p> : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {notes.filter(n => {
+                      const q = noteSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (n.title||'').toLowerCase().includes(q) || (n.content||'').toLowerCase().includes(q);
+                    }).map((n) => (
+                      <div key={n.id ?? n.title} className="rounded-2xl border border-white/8 bg-[#0D1526]/70 p-4 flex flex-col gap-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: n.color || '#792BFF' }} />
+                              <h4 className="text-sm font-semibold text-white truncate">{n.title}</h4>
+                              {n.pinned && <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-200 border border-purple-400/20">Fixada</span>}
+                            </div>
+                            <p className="text-[11px] text-gray-500 mt-1">{n.updatedAt ? new Date(n.updatedAt).toLocaleString('pt-BR') : ''}</p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button onClick={()=>void toggleNotePinned(n)} className="text-gray-500 hover:text-white px-2 py-1 text-xs rounded-lg hover:bg-white/5">{n.pinned ? 'Desfixar' : 'Fixar'}</button>
+                          </div>
+                        </div>
+                        {n.content ? <p className="text-sm text-gray-300 whitespace-pre-wrap line-clamp-6">{n.content}</p> : <p className="text-sm text-gray-500 italic">Sem conteúdo</p>}
+                        <div className="flex items-center gap-2 mt-auto pt-1">
+                          <button onClick={()=>openEditNote(n)} className="text-gray-400 hover:text-white px-2 py-1 text-xs rounded-lg hover:bg-white/5">Editar</button>
+                          <button onClick={()=>void deleteNote(n)} className="text-gray-500 hover:text-red-300 px-2 py-1 text-xs rounded-lg hover:bg-red-500/10">Excluir</button>
+                        </div>
+                      </div>
+                    ))}
+                    {notes.filter(n => { const q = noteSearch.trim().toLowerCase(); if (!q) return true; return (n.title||'').toLowerCase().includes(q) || (n.content||'').toLowerCase().includes(q); }).length === 0 && (
+                      <div className="md:col-span-2 xl:col-span-3 text-sm text-gray-500 py-8 text-center">Nenhuma nota encontrada.</div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
