@@ -1,4 +1,4 @@
-﻿import React from 'react'
+import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.tsx'
 import './index.css'
@@ -12,27 +12,26 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
-      const reg = await navigator.serviceWorker.register('/sw.js');
-      await reg.update().catch(() => {});
-
-      // If a new SW takes control, reload once to get the fresh shell.
-      let refreshing = false;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (refreshing) return;
-        refreshing = true;
-        window.location.reload();
-      });
-
-      // One-time recovery for clients stuck on an old cached shell.
-      if (navigator.serviceWorker.controller && sessionStorage.getItem('lumi_sw_refreshed_v2') !== '1') {
-        sessionStorage.setItem('lumi_sw_refreshed_v2', '1');
-        // Ask waiting SW to activate if present; controllerchange will reload.
-        if (reg.waiting) {
-          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      // One-time recovery for clients stuck on an old cached PWA shell.
+      const recoveryKey = 'lumi_cache_recovered_v3';
+      if (!sessionStorage.getItem(recoveryKey)) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        if (regs.length > 0) {
+          await Promise.all(regs.map((r) => r.unregister()));
+          if ('caches' in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+          sessionStorage.setItem(recoveryKey, '1');
+          window.location.reload();
+          return;
         }
+        sessionStorage.setItem(recoveryKey, '1');
       }
+
+      await navigator.serviceWorker.register('/sw.js');
     } catch (err) {
-      console.warn('SW registration failed:', err);
+      console.warn('SW setup failed:', err);
     }
   });
 }

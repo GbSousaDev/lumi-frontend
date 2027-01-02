@@ -3,15 +3,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 async function sendTauriNotification(title: string, body: string) {
   try {
     const w = window as any;
-    // Tauri v2 plugin-notification JS API if injected/bundled
-    if (w.__TAURI__?.notification) {
-      const n = w.__TAURI__.notification;
-      let granted = await n.isPermissionGranted?.();
-      if (!granted && n.requestPermission) {
-        const perm = await n.requestPermission();
-        granted = perm === 'granted';
-      }
-      if (granted && n.sendNotification) { n.sendNotification({ title, body }); return true; }
+    const isTauri = !!(w.__TAURI_INTERNALS__ || w.__TAURI__);
+    if (!isTauri) return false;
+    const mod = await import('@tauri-apps/plugin-notification');
+    let granted = await mod.isPermissionGranted();
+    if (!granted) {
+      const perm = await mod.requestPermission();
+      granted = perm === 'granted';
+    }
+    if (granted) {
+      await mod.sendNotification({ title, body });
+      return true;
     }
   } catch {}
   return false;
@@ -146,7 +148,7 @@ export default function App(){
   const [selectedDate,setSelectedDate]=useState(()=>new Date());
   const [calendarView,setCalendarView]=useState<'month'|'week'|'day'>('week');
   const [searchQuery,setSearchQuery]=useState(''); const [showSearch,setShowSearch]=useState(false); const [showNotifications,setShowNotifications]=useState(false);
-  const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI__;
+  const isTauri = typeof window !== 'undefined' && !!((window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : (isTauri ? 'granted' : 'unsupported'));
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => localStorage.getItem('lumi_notifications_enabled') === '1');
   const [selectionMode,setSelectionMode]=useState(false);
