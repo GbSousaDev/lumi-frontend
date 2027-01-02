@@ -503,12 +503,12 @@ export default function App(){
   const completedCount = reminders.filter(r=>r.completed).length;
   const searchResults = useMemo(()=>{ const q=searchQuery.trim().toLowerCase(); if(!q) return []; return reminders.filter(r => (r.title||'').toLowerCase().includes(q) || (r.description||'').toLowerCase().includes(q) || (r.category||'').toLowerCase().includes(q) || (r.type||'').toLowerCase().includes(q)).slice(0,8); },[searchQuery,reminders]);
   const notificationItems = useMemo(()=>{ const now=new Date(); return upcoming.filter(r=> new Date(r.reminderTime).getTime() >= now.getTime() - 24*60*60*1000).slice(0,8); },[upcoming]);
-  const hours = Array.from({length:24},(_,i)=>i); // 00-23 (dia completo)
+  const hours = Array.from({length:20},(_,i)=>i+4); // 04:00 até 23:00 (meia-noite)
   const calendarScrollRef = React.useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (calendarView === 'week' || calendarView === 'day') {
       const el = calendarScrollRef.current;
-      if (el) el.scrollTop = 7 * 42; // mostra a partir de ~07:00, mas mantém 00-23 disponível
+      if (el) el.scrollTop = Math.max(0, (7 - 4) * 42); // posiciona perto de 07:00
     }
   }, [calendarView]);
 
