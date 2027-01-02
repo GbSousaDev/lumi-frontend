@@ -124,6 +124,8 @@ export default function App(){
   const [selectedDate,setSelectedDate]=useState(()=>new Date());
   const [calendarView,setCalendarView]=useState<'month'|'week'|'day'>('week');
   const [searchQuery,setSearchQuery]=useState(''); const [showSearch,setShowSearch]=useState(false); const [showNotifications,setShowNotifications]=useState(false);
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported');
+  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => localStorage.getItem('lumi_notifications_enabled') === '1');
 
   const projects: Project[] = [
     {id:1,name:'Estudos',tasksCount:12,completedCount:9,progress:75,color:'#792BFF'},
