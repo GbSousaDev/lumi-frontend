@@ -217,7 +217,7 @@ export default function App(){
   const changeTab = (tabId:TabId)=>{ setActiveTab(tabId); window.location.hash = tabId; setMobileNavOpen(false); };
   const setStatus = (kind:'ok'|'error'|'info', message:string|null)=>{ setStatusKind(kind); setStatusMessage(message); };
   const saveSession = (nextToken:string,nextUser:AuthUser)=>{ localStorage.setItem('lumi_token',nextToken); localStorage.setItem('lumi_user',JSON.stringify(nextUser)); setToken(nextToken); setUser(nextUser); };
-  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setProjects([]); setGoals([]); setNotes([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
+  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setProjects([]); setGoals([]); setNotes([]); setHabits([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
 
   const fetchNotionStatus = async ()=>{ try{ const r=await fetch(`${normalizeApiUrl(apiUrl)}/api/integrations/notion/status`); if(!r.ok) return; const d=await r.json(); setNotionStatus({configured: !!d.configured, message:String(d.message||'')}); } catch { /* optional */ } };
 
@@ -272,6 +272,19 @@ export default function App(){
       if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar notas.'; setStatus('error', msg); }
     } finally { if(!silent) setIsLoadingNotes(false); }
   };
+
+  const fetchHabits = async (silent=false)=>{
+    if(!token){ setHabits([]); setIsLoadingHabits(false); return; }
+    if(!silent) setIsLoadingHabits(true);
+    try{
+      const r = await api('/api/habits');
+      if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      setHabits(Array.isArray(data)?data:[]);
+    } catch(error){
+      if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar hábitos.'; setStatus('error', msg); }
+    } finally { if(!silent) setIsLoadingHabits(false); }
+  };
   const syncNotionNow = async ()=>{
     if(!token){ setStatus('error','Faça login para sincronizar com o Notion.'); return; }
     setIsNotionSyncing(true);
@@ -302,6 +315,7 @@ export default function App(){
       void fetchProjects(true);
       void fetchGoals(true);
       void fetchNotes(true);
+      void fetchHabits(true);
     } catch(error){
       const msg = error instanceof Error ? error.message : 'Erro ao conectar.';
       setIsCloudConnected(false);
@@ -311,7 +325,7 @@ export default function App(){
   };
 
   useEffect(()=>{ void fetchNotionStatus(); },[apiUrl]);
-  useEffect(()=>{ if(!token) { setTasks([]); setProjects([]); setGoals([]); setNotes([]); return; } void fetchReminders(); void fetchTasks(); void fetchProjects(); void fetchGoals(); void fetchNotes(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
+  useEffect(()=>{ if(!token) { setTasks([]); setProjects([]); setGoals([]); setNotes([]); setHabits([]); return; } void fetchReminders(); void fetchTasks(); void fetchProjects(); void fetchGoals(); void fetchNotes(); void fetchHabits(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
   useEffect(()=>{ const validate=async()=>{ if(!token) return; try{ const r=await api('/api/auth/me'); if(!r.ok) throw new Error('unauthorized'); const me=(await r.json()) as AuthUser; setUser(me); localStorage.setItem('lumi_user', JSON.stringify(me)); } catch { /* api() handles 401 */ } }; void validate(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[]);
 
   const notifyNow = async (titleText: string, body: string) => {
@@ -503,6 +517,42 @@ export default function App(){
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       await fetchNotes(true);
     } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao atualizar nota.'); }
+  };
+
+  const resetHabitForm = () => { setEditingHabitId(null); setHabitName(''); setHabitDescription(''); setHabitColor('#22C55E'); };
+  const openEditHabit = (h: HabitItem) => { setEditingHabitId(h.id ?? null); setHabitName(h.name || ''); setHabitDescription(h.description || ''); setHabitColor(h.color || '#22C55E'); };
+  const saveHabit = async () => {
+    if (!habitName.trim()) { setStatus('error','Informe o nome do hábito.'); return; }
+    if (!token) { setStatus('error','Faça login para salvar hábitos.'); return; }
+    const payload = { name: habitName.trim(), description: habitDescription.trim() || null, color: habitColor, active: true };
+    try {
+      const isEdit = !!editingHabitId;
+      const r = await api(isEdit ? `/api/habits/${editingHabitId}` : '/api/habits', { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      const d = await r.json().catch(()=> ({}));
+      if (!r.ok) throw new Error(String((d && d.message) || `HTTP ${r.status}`));
+      setStatus('ok', isEdit ? 'Hábito atualizado.' : 'Hábito criado.');
+      resetHabitForm();
+      await fetchHabits(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao salvar hábito.'); }
+  };
+  const toggleHabitToday = async (h: HabitItem) => {
+    if (!h.id) return;
+    try {
+      const r = await api(`/api/habits/${h.id}/toggle?date=${toDateInputValue(new Date())}`, { method:'POST' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await fetchHabits(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao marcar hábito.'); }
+  };
+  const deleteHabit = async (h: HabitItem) => {
+    if (!h.id) return;
+    if (!confirm('Excluir este hábito? O histórico também será removido.')) return;
+    try {
+      const r = await api(`/api/habits/${h.id}`, { method:'DELETE' });
+      if (!r.ok && r.status !== 204) throw new Error(`HTTP ${r.status}`);
+      setStatus('ok','Hábito excluído.');
+      if (editingHabitId === h.id) resetHabitForm();
+      await fetchHabits(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao excluir hábito.'); }
   };
   const handleAuth = async (e:React.FormEvent)=>{
     e.preventDefault(); setAuthError(null); setIsAuthLoading(true);
@@ -778,6 +828,7 @@ export default function App(){
     { id: 'projetos', label: 'Projetos', icon: FolderKanban },
     { id: 'metas', label: 'Metas', icon: Target },
     { id: 'notas', label: 'Notas', icon: StickyNote },
+    { id: 'habitos', label: 'Hábitos', icon: Flame },
     { id: 'estatisticas', label: 'Estatísticas', icon: BarChart3 },
     { id: 'configuracoes', label: 'Configurações', icon: Settings },
   ] as const;
@@ -1456,6 +1507,98 @@ export default function App(){
                   </div>
                 )}
               </div>
+            </div>
+          )}
+
+          {activeTab === 'habitos' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.18em] text-purple-300/70 mb-2">Hábitos</p>
+                  <h3 className="text-2xl font-semibold text-white">Hábitos (CRUD real)</h3>
+                  <p className="text-sm text-gray-400 mt-1">Marque seu check-in diário. Sequência e histórico dos últimos 7 dias.</p>
+                </div>
+                <button onClick={resetHabitForm} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/10 bg-white/[0.03] text-white text-sm font-medium">Novo hábito</button>
+              </div>
+
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-5 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Nome do hábito *</span>
+                    <input value={habitName} onChange={(e)=>setHabitName(e.target.value)} placeholder="Ex.: Ler 20 min" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Cor</span>
+                    <div className="flex gap-2 flex-wrap pt-1">
+                      {COLOR_OPTIONS.map(c => (
+                        <button key={c} type="button" onClick={()=>setHabitColor(c)} className={`w-7 h-7 rounded-full border ${habitColor===c ? 'border-white scale-110' : 'border-white/10'}`} style={{backgroundColor:c}} />
+                      ))}
+                    </div>
+                  </label>
+                </div>
+                <label className="block">
+                  <span className="text-xs text-gray-400 mb-1 block">Descrição</span>
+                  <textarea value={habitDescription} onChange={(e)=>setHabitDescription(e.target.value)} rows={2} placeholder="Opcional" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40 resize-none" />
+                </label>
+                <div className="flex gap-2 flex-wrap">
+                  <button onClick={()=>void saveHabit()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#792BFF] hover:bg-[#6a22e6] text-white text-sm font-medium"><Plus className="w-4 h-4" /> {editingHabitId ? 'Salvar hábito' : 'Criar hábito'}</button>
+                  {editingHabitId && <button onClick={resetHabitForm} className="px-4 py-2.5 rounded-xl border border-white/10 text-sm text-gray-300 hover:text-white">Cancelar edição</button>}
+                </div>
+              </div>
+
+              {isLoadingHabits ? <p className="text-sm text-gray-500 py-8 text-center">Carregando hábitos...</p> : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {habits.map((h) => {
+                    const last7 = Array.from({length:7}, (_,i)=> {
+                      const d = new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate() - (6-i));
+                      const key = toDateInputValue(d);
+                      const done = (h.completedDatesLast7Days || []).includes(key);
+                      const label = d.toLocaleDateString('pt-BR', { weekday: 'narrow' });
+                      const isToday = key === toDateInputValue(new Date());
+                      return { key, done, label, isToday };
+                    });
+                    return (
+                      <div key={h.id ?? h.name} className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-5">
+                        <div className="flex items-start justify-between gap-3 mb-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: h.color || '#22C55E' }} />
+                              <h4 className="font-semibold text-white truncate">{h.name}</h4>
+                            </div>
+                            {h.description ? <p className="text-xs text-gray-400 mt-1 line-clamp-2">{h.description}</p> : null}
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button onClick={()=>openEditHabit(h)} className="text-gray-500 hover:text-white px-2 py-1 text-xs rounded-lg hover:bg-white/5">Editar</button>
+                            <button onClick={()=>void deleteHabit(h)} className="text-gray-500 hover:text-red-300 p-1" title="Excluir"><Trash2 className="w-4 h-4" /></button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 mb-4 flex-wrap">
+                          <button onClick={()=>void toggleHabitToday(h)} className={`px-3 py-2 rounded-xl text-sm font-medium border ${h.completedToday ? 'bg-green-500/15 border-green-400/30 text-green-200' : 'bg-white/5 border-white/10 text-gray-200 hover:bg-white/10'}`}>
+                            {h.completedToday ? '✓ Feito hoje' : 'Marcar hoje'}
+                          </button>
+                          <span className="text-xs text-gray-400 inline-flex items-center gap-1"><Flame className="w-3.5 h-3.5 text-orange-300" /> Sequência: <span className="text-white">{h.streak ?? 0}</span> dia(s)</span>
+                          <span className="text-xs text-gray-500">7d: {h.completedLast7Days ?? 0}/7</span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1">
+                          {last7.map(day => (
+                            <div key={day.key} className="flex flex-col items-center gap-1 flex-1">
+                              <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg border flex items-center justify-center text-[10px] ${day.done ? 'border-green-400/30 bg-green-500/20 text-green-200' : 'border-white/8 bg-white/[0.03] text-gray-600'} ${day.isToday ? 'ring-1 ring-purple-400/40' : ''}`}>
+                                {day.done ? '✓' : ''}
+                              </div>
+                              <span className={`text-[10px] ${day.isToday ? 'text-purple-200' : 'text-gray-500'}`}>{day.label}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {habits.length === 0 && (
+                    <div className="md:col-span-2 bg-[#121A2B]/60 border border-white/8 rounded-3xl p-8 text-center text-sm text-gray-500">Nenhum hábito ainda. Crie um hábito e comece seu check-in diário.</div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
