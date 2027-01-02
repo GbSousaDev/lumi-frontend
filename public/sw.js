@@ -21,7 +21,7 @@ self.addEventListener('fetch', (event) => {
   // Navigation: network-first, fallback to cached index.html
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then((res) => {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put('/index.html', copy));
