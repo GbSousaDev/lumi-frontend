@@ -18,7 +18,7 @@ async function sendTauriNotification(title: string, body: string) {
 }
 import {
   BarChart3, Bell, Calendar as CalendarIcon, CheckSquare, ChevronLeft, ChevronRight, Cloud,
-  FolderKanban, LogOut, Menu, Palette, Plus, Search, Settings, Sparkles, StickyNote, Target, Trash2, X
+  Flame, FolderKanban, LogOut, Menu, Palette, Plus, Search, Settings, Sparkles, StickyNote, Target, Trash2, X
 } from 'lucide-react';
 
 type ItemType = 'reminder' | 'event';
