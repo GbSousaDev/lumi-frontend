@@ -26,6 +26,7 @@ type RecurrenceType = 'none' | 'weekly';
 interface Reminder { id?: number; title: string; description: string; reminderTime: string; endTime?: string | null; completed: boolean; createdBy?: string; color?: string; type?: ItemType; category?: string; recurrenceType?: RecurrenceType; recurrenceDays?: string | null; recurrenceUntil?: string | null; excludedDates?: string | null; }
 type DisplayItem = Reminder & { occurrenceDate?: string; isOccurrence?: boolean; seriesId?: number; };
 interface Project { id: number; name: string; tasksCount: number; completedCount: number; progress: number; color: string; }
+interface TaskItem { id?: number; title: string; description?: string; completed: boolean; dueDate?: string | null; priority?: 'low'|'medium'|'high'; category?: string | null; color?: string | null; }
 interface AuthUser { id: string; email: string; name: string; }
 interface AuthResponse { token: string; user: AuthUser; }
 
@@ -149,6 +150,18 @@ export default function App(){
   const [selectedIds,setSelectedIds]=useState<Set<number>>(new Set());
   const [bulkEditQueue,setBulkEditQueue]=useState<number[]>([]);
 
+  // Tasks (CRUD real)
+  const [tasks,setTasks]=useState<TaskItem[]>([]);
+  const [isLoadingTasks,setIsLoadingTasks]=useState(false);
+  const [taskTitle,setTaskTitle]=useState('');
+  const [taskDescription,setTaskDescription]=useState('');
+  const [taskDueDate,setTaskDueDate]=useState('');
+  const [taskPriority,setTaskPriority]=useState<'low'|'medium'|'high'>('medium');
+  const [taskCategory,setTaskCategory]=useState('Pessoal');
+  const [taskColor,setTaskColor]=useState(COLOR_OPTIONS[1]);
+  const [editingTaskId,setEditingTaskId]=useState<number|null>(null);
+  const [taskFilter,setTaskFilter]=useState<'all'|'open'|'done'>('all');
+
   const projects: Project[] = [
     {id:1,name:'Estudos',tasksCount:12,completedCount:9,progress:75,color:'#792BFF'},
     {id:2,name:'Treinos',tasksCount:8,completedCount:5,progress:63,color:'#22C55E'},
@@ -176,9 +189,22 @@ export default function App(){
   const changeTab = (tabId:TabId)=>{ setActiveTab(tabId); window.location.hash = tabId; setMobileNavOpen(false); };
   const setStatus = (kind:'ok'|'error'|'info', message:string|null)=>{ setStatusKind(kind); setStatusMessage(message); };
   const saveSession = (nextToken:string,nextUser:AuthUser)=>{ localStorage.setItem('lumi_token',nextToken); localStorage.setItem('lumi_user',JSON.stringify(nextUser)); setToken(nextToken); setUser(nextUser); };
-  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
+  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
 
   const fetchNotionStatus = async ()=>{ try{ const r=await fetch(`${normalizeApiUrl(apiUrl)}/api/integrations/notion/status`); if(!r.ok) return; const d=await r.json(); setNotionStatus({configured: !!d.configured, message:String(d.message||'')}); } catch { /* optional */ } };
+
+  const fetchTasks = async (silent=false)=>{
+    if(!token){ setTasks([]); setIsLoadingTasks(false); return; }
+    if(!silent) setIsLoadingTasks(true);
+    try{
+      const r = await api('/api/tasks');
+      if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      setTasks(Array.isArray(data)?data:[]);
+    } catch(error){
+      if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar tarefas.'; setStatus('error', msg); }
+    } finally { if(!silent) setIsLoadingTasks(false); }
+  };
   const syncNotionNow = async ()=>{
     if(!token){ setStatus('error','Faça login para sincronizar com o Notion.'); return; }
     setIsNotionSyncing(true);
@@ -205,6 +231,7 @@ export default function App(){
       setIsCloudConnected(true);
       if(!silent) setStatus('ok','Sincronizado com o servidor.');
       void fetchNotionStatus();
+      void fetchTasks(true);
     } catch(error){
       const msg = error instanceof Error ? error.message : 'Erro ao conectar.';
       setIsCloudConnected(false);
@@ -214,7 +241,7 @@ export default function App(){
   };
 
   useEffect(()=>{ void fetchNotionStatus(); },[apiUrl]);
-  useEffect(()=>{ if(!token) return; void fetchReminders(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
+  useEffect(()=>{ if(!token) { setTasks([]); return; } void fetchReminders(); void fetchTasks(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
   useEffect(()=>{ const validate=async()=>{ if(!token) return; try{ const r=await api('/api/auth/me'); if(!r.ok) throw new Error('unauthorized'); const me=(await r.json()) as AuthUser; setUser(me); localStorage.setItem('lumi_user', JSON.stringify(me)); } catch { /* api() handles 401 */ } }; void validate(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[]);
 
   const notifyNow = async (titleText: string, body: string) => {
@@ -912,45 +939,96 @@ export default function App(){
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div>
                   <p className="text-xs uppercase tracking-[0.18em] text-purple-300/70 mb-2">Tarefas</p>
-                  <h3 className="text-2xl font-semibold text-white">Seus lembretes e eventos</h3>
+                  <h3 className="text-2xl font-semibold text-white">Suas tarefas</h3>
+                  <p className="text-sm text-gray-400 mt-1">CRUD real salvo na sua conta (Supabase via API).</p>
+                </div>
+                <button onClick={() => { resetTaskForm(); }} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/10 bg-white/[0.03] text-white text-sm font-medium">Nova tarefa</button>
+              </div>
+
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-5 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Título *</span>
+                    <input value={taskTitle} onChange={(e)=>setTaskTitle(e.target.value)} placeholder="Ex.: Estudar Java" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Data</span>
+                    <input type="date" value={taskDueDate} onChange={(e)=>setTaskDueDate(e.target.value)} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                </div>
+                <label className="block">
+                  <span className="text-xs text-gray-400 mb-1 block">Descrição</span>
+                  <textarea value={taskDescription} onChange={(e)=>setTaskDescription(e.target.value)} rows={2} placeholder="Detalhes (opcional)" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40 resize-none" />
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Prioridade</span>
+                    <select value={taskPriority} onChange={(e)=>setTaskPriority(e.target.value as any)} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40">
+                      <option value="low">Baixa</option>
+                      <option value="medium">Média</option>
+                      <option value="high">Alta</option>
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Categoria</span>
+                    <select value={taskCategory} onChange={(e)=>setTaskCategory(e.target.value)} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40">
+                      {['Pessoal','Estudos','Treino','Trabalho','Saúde','Igreja','Outro'].map(c => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Cor</span>
+                    <div className="flex gap-2 flex-wrap pt-1">
+                      {COLOR_OPTIONS.map(c => (
+                        <button key={c} type="button" onClick={()=>setTaskColor(c)} className={`w-7 h-7 rounded-full border ${taskColor===c ? 'border-white scale-110' : 'border-white/10'}`} style={{backgroundColor:c}} />
+                      ))}
+                    </div>
+                  </label>
                 </div>
                 <div className="flex gap-2 flex-wrap">
-                  <button onClick={() => { setSelectionMode(v=>!v); setSelectedIds(new Set()); }} className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium ${selectionMode ? 'bg-purple-500/15 border-purple-400/30 text-purple-200' : 'border-white/10 bg-white/[0.03] text-white'}`}>{selectionMode ? 'Cancelar seleção' : 'Selecionar'}</button>
-                  <button onClick={() => openNewReminder(selectedDate,'event')} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/10 bg-white/[0.03] text-white text-sm font-medium">+ Evento</button>
-                  <button onClick={() => openNewReminder(selectedDate,'reminder')} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#792BFF] hover:bg-[#6a22e6] text-white text-sm font-medium"><Plus className="w-4 h-4" /> Lembrete</button>
+                  <button onClick={()=>void saveTask()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#792BFF] hover:bg-[#6a22e6] text-white text-sm font-medium"><Plus className="w-4 h-4" /> {editingTaskId ? 'Salvar tarefa' : 'Adicionar tarefa'}</button>
+                  {editingTaskId && <button onClick={resetTaskForm} className="px-4 py-2.5 rounded-xl border border-white/10 text-sm text-gray-300 hover:text-white">Cancelar edição</button>}
                 </div>
               </div>
-              {selectionMode && (
-                <div className="bg-[#121A2B]/85 border border-purple-500/20 rounded-2xl p-3 flex flex-wrap items-center gap-2">
-                  <span className="text-sm text-gray-300 mr-2">{selectedIds.size} selecionado(s)</span>
-                  <button onClick={() => selectAllVisible(reminders as any)} className="px-3 py-2 rounded-lg bg-white/5 text-sm text-gray-200 hover:bg-white/10">Selecionar tudo</button>
-                  <button onClick={startBulkEdit} disabled={selectedIds.size===0} className="px-3 py-2 rounded-lg bg-white/5 text-sm text-gray-200 hover:bg-white/10 disabled:opacity-50">Editar em sequência</button>
-                  <button onClick={() => void bulkDelete()} disabled={selectedIds.size===0} className="px-3 py-2 rounded-lg bg-red-500/10 text-sm text-red-200 hover:bg-red-500/15 disabled:opacity-50">Excluir selecionados</button>
-                  <button onClick={clearSelection} className="px-3 py-2 rounded-lg text-sm text-gray-400 hover:text-white">Limpar</button>
-                </div>
-              )}
-              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-5 space-y-3">
-                {reminders.length === 0 ? <p className="text-sm text-gray-500 py-10 text-center">Nenhum item ainda.</p> : reminders.map((r) => (
-                  <div key={r.id ?? r.title+r.reminderTime} className={`p-4 rounded-2xl border flex items-start justify-between gap-3 ${selectionMode && r.id && selectedIds.has(r.id) ? 'border-purple-400/40 bg-purple-500/10' : 'bg-[#0D1526]/70 border-white/6'}`}>
-                    <div className="flex items-start gap-3 min-w-0">
-                      {selectionMode ? (
-                        <input type="checkbox" checked={!!r.id && selectedIds.has(r.id)} onChange={() => toggleSelection(r.id)} className="mt-1 w-4 h-4 accent-[#792BFF]" />
-                      ) : (
-                        <input type="checkbox" checked={!!r.completed} onChange={() => void toggleComplete(r as any)} className="mt-1 w-4 h-4 accent-[#792BFF]" />
-                      )}
-                      <span className="w-2.5 h-2.5 rounded-full mt-1.5" style={{ backgroundColor: r.color || '#792BFF' }} />
-                      <button type="button" onClick={() => selectionMode ? toggleSelection(r.id) : openEditItem(r as any)} className="min-w-0 text-left">
-                        <p className={`text-sm font-medium ${r.completed ? 'line-through text-gray-500' : 'text-white'}`}>{r.title} {r.recurrenceType==='weekly' && <span className="ml-1 text-[10px] text-purple-300/80">↻ semanal</span>}</p>
-                        <p className="text-xs text-gray-400 mt-0.5">{r.type==='event'?'Evento':'Lembrete'} • {(r.category||'Geral')} • {formatRange(r.reminderTime, r.endTime)}</p>
-                        {r.description ? <p className="text-xs text-gray-500 mt-1 truncate">{r.description}</p> : null}
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      {!selectionMode && <button onClick={() => openEditItem(r as any)} className="text-gray-500 hover:text-white px-2 py-1 text-xs rounded-lg hover:bg-white/5">Editar</button>}
-                      <button onClick={() => { if(confirm('Excluir este item?')) void handleDelete(r as any); }} className="text-gray-500 hover:text-red-300 p-1" title="Excluir"><Trash2 className="w-4 h-4" /></button>
-                    </div>
+
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+                  <div className="flex gap-2 flex-wrap">
+                    {([['all','Todas'],['open','Abertas'],['done','Concluídas']] as const).map(([k,label]) => (
+                      <button key={k} onClick={()=>setTaskFilter(k)} className={`px-3 py-1.5 rounded-lg text-sm ${taskFilter===k ? 'bg-purple-500/20 text-purple-200 border border-purple-400/30' : 'bg-white/5 text-gray-300 border border-transparent'}`}>{label}</button>
+                    ))}
                   </div>
-                ))}
+                  <span className="text-xs text-gray-400">{tasks.filter(t=>!t.completed).length} aberta(s) • {tasks.filter(t=>t.completed).length} concluída(s)</span>
+                </div>
+
+                {isLoadingTasks ? <p className="text-sm text-gray-500 py-8 text-center">Carregando tarefas...</p> : (
+                  <div className="space-y-3">
+                    {tasks
+                      .filter(t => taskFilter==='all' ? true : taskFilter==='open' ? !t.completed : !!t.completed)
+                      .map((t) => (
+                      <div key={t.id ?? t.title} className="p-4 rounded-2xl border bg-[#0D1526]/70 border-white/6 flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <input type="checkbox" checked={!!t.completed} onChange={() => void toggleTaskComplete(t)} className="mt-1 w-4 h-4 accent-[#792BFF]" />
+                          <span className="w-2.5 h-2.5 rounded-full mt-1.5" style={{ backgroundColor: t.color || '#792BFF' }} />
+                          <button type="button" onClick={() => openEditTask(t)} className="min-w-0 text-left">
+                            <p className={`text-sm font-medium ${t.completed ? 'line-through text-gray-500' : 'text-white'}`}>{t.title}</p>
+                            <p className="text-xs text-gray-400 mt-0.5">
+                              {(t.category || 'Sem categoria')} • {t.priority === 'high' ? 'Alta' : t.priority === 'low' ? 'Baixa' : 'Média'}
+                              {t.dueDate ? ` • ${new Date(t.dueDate + 'T00:00:00').toLocaleDateString('pt-BR')}` : ''}
+                            </p>
+                            {t.description ? <p className="text-xs text-gray-500 mt-1 truncate">{t.description}</p> : null}
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button onClick={() => openEditTask(t)} className="text-gray-500 hover:text-white px-2 py-1 text-xs rounded-lg hover:bg-white/5">Editar</button>
+                          <button onClick={() => void deleteTask(t)} className="text-gray-500 hover:text-red-300 p-1" title="Excluir"><Trash2 className="w-4 h-4" /></button>
+                        </div>
+                      </div>
+                    ))}
+                    {tasks.filter(t => taskFilter==='all' ? true : taskFilter==='open' ? !t.completed : !!t.completed).length === 0 && (
+                      <p className="text-sm text-gray-500 py-8 text-center">Nenhuma tarefa aqui ainda.</p>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
