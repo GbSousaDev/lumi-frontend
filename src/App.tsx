@@ -503,7 +503,14 @@ export default function App(){
   const completedCount = reminders.filter(r=>r.completed).length;
   const searchResults = useMemo(()=>{ const q=searchQuery.trim().toLowerCase(); if(!q) return []; return reminders.filter(r => (r.title||'').toLowerCase().includes(q) || (r.description||'').toLowerCase().includes(q) || (r.category||'').toLowerCase().includes(q) || (r.type||'').toLowerCase().includes(q)).slice(0,8); },[searchQuery,reminders]);
   const notificationItems = useMemo(()=>{ const now=new Date(); return upcoming.filter(r=> new Date(r.reminderTime).getTime() >= now.getTime() - 24*60*60*1000).slice(0,8); },[upcoming]);
-  const hours = Array.from({length:13},(_,i)=>i+8); // 08-20
+  const hours = Array.from({length:24},(_,i)=>i); // 00-23 (dia completo)
+  const calendarScrollRef = React.useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (calendarView === 'week' || calendarView === 'day') {
+      const el = calendarScrollRef.current;
+      if (el) el.scrollTop = 7 * 42; // mostra a partir de ~07:00, mas mantém 00-23 disponível
+    }
+  }, [calendarView]);
 
   if (loading) {
     return (
@@ -675,7 +682,7 @@ export default function App(){
                       <p className="text-sm font-medium text-white">Notificações</p>
                       <span className="text-[11px] text-gray-400">{notificationItems.length}</span>
                     </div>
-                    <div className="space-y-2 max-h-[320px] overflow-auto">
+                    <div className="space-y-1 max-h-[320px] overflow-auto">
                       {notificationItems.length === 0 ? <p className="text-sm text-gray-400 py-3">Nenhum lembrete ou evento pr?ximo.</p> : notificationItems.map((r) => (
                         <button key={(r.id ?? r.title) + r.reminderTime} onClick={() => { const d=new Date(r.reminderTime); if(!Number.isNaN(d.getTime())){ setSelectedDate(d); setWeekAnchor(d); } changeTab('calendario'); setShowNotifications(false); }} className="w-full text-left p-2.5 rounded-xl bg-white/[0.03] border border-white/5 flex gap-2.5 hover:bg-white/[0.05]">
                           <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ backgroundColor: r.color || '#792BFF' }} />
@@ -810,6 +817,7 @@ export default function App(){
                   {calendarView === 'week' && (
                     <div className="overflow-x-auto">
                       <div className="min-w-[680px] lg:min-w-0">
+                        <div ref={calendarScrollRef} className="max-h-[52vh] min-h-[320px] overflow-y-auto pr-1">
                         <div className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] gap-1.5 mb-2">
                           <div />
                           {weekDays.map((day) => {
@@ -823,14 +831,14 @@ export default function App(){
                             );
                           })}
                         </div>
-                        <div className="space-y-2">
+                        <div className="space-y-1">
                           {hours.map((h) => (
-                            <div key={h} className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] gap-1.5 min-h-[48px]">
+                            <div key={h} className="grid grid-cols-[52px_repeat(7,minmax(0,1fr))] gap-1.5 min-h-[40px]">
                               <div className="text-[11px] text-gray-500 pt-1.5 pr-1 text-right">{pad(h)}:00</div>
                               {weekDays.map((day) => {
                                 const slotItems = remindersForDay(day).filter(r => hourOf(r.reminderTime) === h);
                                 return (
-                                  <div key={day.toISOString()+h} className="rounded-xl border border-white/[0.04] bg-[#0D1526]/35 px-1.5 py-1.5 min-h-[48px]" onDoubleClick={() => { setSelectedDate(day); setReminderTime(`${pad(h)}:00`); openNewReminder(day, 'reminder'); }}>
+                                  <div key={day.toISOString()+h} className="rounded-xl border border-white/[0.04] bg-[#0D1526]/35 px-1.5 py-1.5 min-h-[40px]" onDoubleClick={() => { setSelectedDate(day); setReminderTime(`${pad(h)}:00`); openNewReminder(day, 'reminder'); }}>
                                     <div className="space-y-1.5">
                                       {slotItems.map((r) => (
                                         <button type="button" onClick={() => openEditItem(r)} key={(r.id ?? r.title) + r.reminderTime} className="w-full rounded-lg px-2 py-1.5 border text-left hover:brightness-110 transition" style={{ backgroundColor: hexToRgba(r.color || '#792BFF', 0.16), borderColor: hexToRgba(r.color || '#792BFF', 0.38), boxShadow: `inset 3px 0 0 ${r.color || '#792BFF'}` }}>
@@ -845,6 +853,7 @@ export default function App(){
                             </div>
                           ))}
                         </div>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -853,11 +862,12 @@ export default function App(){
                     <div className="grid grid-cols-1 lg:grid-cols-[1.5fr_1fr] gap-5">
                       <div className="rounded-2xl border border-white/8 bg-[#0D1526]/50 p-4">
                         <h4 className="text-lg font-semibold text-white mb-4 capitalize">{selectedDate.toLocaleDateString('pt-BR', { weekday:'long', day:'2-digit', month:'long' })}</h4>
-                        <div className="space-y-2">
+                        <div ref={calendarScrollRef} className="max-h-[52vh] min-h-[320px] overflow-y-auto pr-1">
+                        <div className="space-y-1">
                           {hours.map((h) => {
                             const slotItems = selectedDayReminders.filter(r => hourOf(r.reminderTime) === h);
                             return (
-                              <div key={h} className="grid grid-cols-[52px_1fr] gap-1.5 min-h-[44px]">
+                              <div key={h} className="grid grid-cols-[52px_1fr] gap-1.5 min-h-[40px]">
                                 <div className="text-[11px] text-gray-500 pt-1.5 pr-1 text-right">{pad(h)}:00</div>
                                 <div className="rounded-xl border border-white/[0.04] bg-white/[0.01] p-1.5" onDoubleClick={() => { setReminderTime(`${pad(h)}:00`); openNewReminder(selectedDate,'reminder'); }}>
                                   {slotItems.map(r => (
@@ -870,6 +880,7 @@ export default function App(){
                               </div>
                             );
                           })}
+                        </div>
                         </div>
                       </div>
                       <div className="rounded-2xl border border-white/8 bg-[#0D1526]/50 p-4">
@@ -1009,7 +1020,7 @@ export default function App(){
                   <div>
                     <h4 className="text-sm font-medium text-white">Sincronização Notion</h4>
                     <p className="text-xs text-gray-400 mt-1">{notionStatus?.message || 'Integração real via token do Notion no backend (sem OAuth simulado). Configure NOTION_API_TOKEN e NOTION_DATABASE_ID no Render.'}</p>
-                    <p className="text-[11px] text-gray-500 mt-1">O que é real: sync dos lembretes/eventos para uma database do Notion. O que é pendente: OAuth por usuário (conectar conta Notion individualmente).</p>
+                    <p className="text-[11px] text-gray-500 mt-1">Como configurar (Render &gt; Environment): <span className="text-gray-300">NOTION_API_TOKEN</span> e <span className="text-gray-300">NOTION_DATABASE_ID</span>. A database do Notion precisa ter as propriedades <span className="text-gray-300">Name</span> (título), <span className="text-gray-300">Description</span> (texto) e <span className="text-gray-300">Reminder Time</span> (data). Depois clique em “Sincronizar agora”.</p>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap justify-end">
                     <span className={`text-xs px-2.5 py-1.5 rounded-lg font-medium ${notionStatus?.configured ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>{notionStatus?.configured ? 'Configurado' : 'Pendente'}</span>
@@ -1070,7 +1081,7 @@ export default function App(){
                 </div>
                 <div>
                   <label className="text-[11px] text-gray-400 font-medium block mb-1.5 flex items-center gap-1"><Palette className="w-3 h-3" /> Cor</label>
-                  <div className="flex items-center gap-2 flex-wrap min-h-[48px]">
+                  <div className="flex items-center gap-2 flex-wrap min-h-[40px]">
                     {COLOR_OPTIONS.map((c) => (
                       <button key={c} type="button" onClick={() => setReminderColor(c)} className={`w-7 h-7 rounded-full border-2 transition ${reminderColor === c ? 'border-white scale-110' : 'border-transparent opacity-80 hover:opacity-100'}`} style={{ backgroundColor: c }} aria-label={`Cor ${c}`} />
                     ))}
