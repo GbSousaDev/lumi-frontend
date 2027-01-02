@@ -5,7 +5,9 @@ import {
 } from 'lucide-react';
 
 type ItemType = 'reminder' | 'event';
-interface Reminder { id?: number; title: string; description: string; reminderTime: string; endTime?: string | null; completed: boolean; createdBy?: string; color?: string; type?: ItemType; category?: string; }
+type RecurrenceType = 'none' | 'weekly';
+interface Reminder { id?: number; title: string; description: string; reminderTime: string; endTime?: string | null; completed: boolean; createdBy?: string; color?: string; type?: ItemType; category?: string; recurrenceType?: RecurrenceType; recurrenceDays?: string | null; recurrenceUntil?: string | null; excludedDates?: string | null; }
+type DisplayItem = Reminder & { occurrenceDate?: string; isOccurrence?: boolean; seriesId?: number; };
 interface Project { id: number; name: string; tasksCount: number; completedCount: number; progress: number; color: string; }
 interface AuthUser { id: string; email: string; name: string; }
 interface AuthResponse { token: string; user: AuthUser; }
@@ -15,6 +17,15 @@ type TabId = (typeof VALID_TABS)[number];
 const COLOR_OPTIONS = ['#3B82F6','#792BFF','#22C55E','#F97316','#EC4899','#EAB308','#14B8A6','#EF4444'];
 const CATEGORIES = ['Estudos','Treino','Trabalho','Vida Pessoal','Saúde','Igreja','Outro'];
 const CATEGORY_COLORS: Record<string,string> = { 'Estudos':'#3B82F6','Treino':'#22C55E','Trabalho':'#6366F1','Vida Pessoal':'#F59E0B','Saúde':'#14B8A6','Igreja':'#EC4899','Outro':'#792BFF' };
+const WEEK_DAYS = [
+  { iso: 1, label: 'S', name: 'Seg' },
+  { iso: 2, label: 'T', name: 'Ter' },
+  { iso: 3, label: 'Q', name: 'Qua' },
+  { iso: 4, label: 'Q', name: 'Qui' },
+  { iso: 5, label: 'S', name: 'Sex' },
+  { iso: 6, label: 'S', name: 'Sáb' },
+  { iso: 7, label: 'D', name: 'Dom' },
+];
 
 function getTabFromHash(): TabId { const h = window.location.hash.replace('#',''); return (VALID_TABS.includes(h as TabId) ? h : 'inicio') as TabId; }
 function normalizeApiUrl(v: string) { return v.trim().replace(/\/+$/, ''); }
@@ -36,6 +47,46 @@ function formatDateTime(v:string){ const d=new Date(v); if(Number.isNaN(d.getTim
 function formatTime(v:string){ const d=new Date(v); if(Number.isNaN(d.getTime())) return ''; return d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
 function formatRange(start:string, end?:string|null){ const st=formatTime(start); if(!end) return st; const et=formatTime(end); return et ? `${st} - ${et}` : st; }
 function hourOf(v:string){ const d=new Date(v); return Number.isNaN(d.getTime()) ? -1 : d.getHours(); }
+function isoDayOf(date:Date){ const js = date.getDay(); return js === 0 ? 7 : js; }
+function parseIsoDays(v?:string|null){ return (v||'').split(',').map(s=>Number(s.trim())).filter(n=>n>=1&&n<=7); }
+function hasExcludedDate(r:Reminder, date:Date){ const key = toDateInputValue(date); return (r.excludedDates||'').split(',').map(s=>s.trim()).filter(Boolean).includes(key); }
+function occursOnDate(r:Reminder, date:Date){
+  const start = new Date(r.reminderTime); if (Number.isNaN(start.getTime())) return false;
+  const dayStart = new Date(date.getFullYear(),date.getMonth(),date.getDate());
+  const baseStart = new Date(start.getFullYear(),start.getMonth(),start.getDate());
+  if (dayStart < baseStart) return false;
+  if (hasExcludedDate(r, date)) return false;
+  if (r.recurrenceUntil) { const until = new Date(r.recurrenceUntil + 'T23:59:59'); if (dayStart > until) return false; }
+  if ((r.recurrenceType || 'none') === 'weekly') {
+    const days = parseIsoDays(r.recurrenceDays);
+    return (days.length ? days : [isoDayOf(start)]).includes(isoDayOf(date));
+  }
+  return sameDay(start, date);
+}
+function materializeForDate(r:Reminder, date:Date): DisplayItem {
+  const start = new Date(r.reminderTime);
+  const out: DisplayItem = { ...r };
+  if (Number.isNaN(start.getTime())) return out;
+  if ((r.recurrenceType || 'none') === 'weekly' && !sameDay(start, date)) {
+    const occ = new Date(date.getFullYear(),date.getMonth(),date.getDate(),start.getHours(),start.getMinutes(),0,0);
+    out.reminderTime = `${toDateInputValue(occ)}T${pad(occ.getHours())}:${pad(occ.getMinutes())}:00`;
+    if (r.endTime) {
+      const end = new Date(r.endTime);
+      if (!Number.isNaN(end.getTime())) {
+        const occEnd = new Date(date.getFullYear(),date.getMonth(),date.getDate(),end.getHours(),end.getMinutes(),0,0);
+        out.endTime = `${toDateInputValue(occEnd)}T${pad(occEnd.getHours())}:${pad(occEnd.getMinutes())}:00`;
+      }
+    }
+    out.occurrenceDate = toDateInputValue(date);
+    out.isOccurrence = true;
+    out.seriesId = r.id;
+    out.completed = false;
+  }
+  return out;
+}
+function remindersForDate(list:Reminder[], date:Date): DisplayItem[] {
+  return list.filter(r => occursOnDate(r, date)).map(r => materializeForDate(r, date)).sort((a,b)=>new Date(a.reminderTime).getTime()-new Date(b.reminderTime).getTime());
+}
 function hexToRgba(hex:string, alpha:number){ const m=/^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex||''); if(!m) return `rgba(121,43,255,${alpha})`; return `rgba(${parseInt(m[1],16)},${parseInt(m[2],16)},${parseInt(m[3],16)},${alpha})`; }
 
 export default function App(){
@@ -64,6 +115,10 @@ export default function App(){
   const [reminderColor,setReminderColor]=useState(COLOR_OPTIONS[0]);
   const [itemType,setItemType]=useState<ItemType>('reminder');
   const [category,setCategory]=useState('Vida Pessoal');
+  const [isRecurring,setIsRecurring]=useState(false);
+  const [recurrenceDays,setRecurrenceDays]=useState<number[]>([]);
+  const [recurrenceUntil,setRecurrenceUntil]=useState('');
+  const [editingOccurrenceDate,setEditingOccurrenceDate]=useState<string|null>(null);
   const [calendarMonth,setCalendarMonth]=useState(()=>{const d=new Date(); d.setDate(1); d.setHours(0,0,0,0); return d;});
   const [weekAnchor,setWeekAnchor]=useState(()=>new Date());
   const [selectedDate,setSelectedDate]=useState(()=>new Date());
@@ -141,24 +196,28 @@ export default function App(){
     const d = date || selectedDate || new Date();
     setReminderDate(toDateInputValue(d)); setReminderTime('09:00'); setReminderEndTime('10:00'); setTitle(''); setDescription('');
     setItemType(presetType); setCategory('Vida Pessoal'); setReminderColor(CATEGORY_COLORS['Vida Pessoal'] || COLOR_OPTIONS[0]);
-    setEditingId(null);
+    setEditingId(null); setEditingOccurrenceDate(null);
+    setIsRecurring(false); setRecurrenceDays([isoDayOf(d)]); setRecurrenceUntil('');
     setIsModalOpen(true);
   };
 
-  const openEditItem = (r: Reminder) => {
+  const openEditItem = (r: DisplayItem) => {
+    const base = r.isOccurrence ? reminders.find(x => x.id === (r.seriesId ?? r.id)) || r : r;
     const d = new Date(r.reminderTime);
-    setEditingId(r.id ?? null);
-    setTitle(r.title || '');
-    setDescription(r.description || '');
-    setItemType((r.type as ItemType) || 'reminder');
-    setCategory(r.category || 'Vida Pessoal');
-    setReminderColor(r.color || CATEGORY_COLORS[r.category || 'Vida Pessoal'] || COLOR_OPTIONS[0]);
+    setEditingId(base.id ?? null);
+    setEditingOccurrenceDate(r.isOccurrence ? (r.occurrenceDate || toDateInputValue(d)) : null);
+    setTitle(base.title || '');
+    setDescription(base.description || '');
+    setItemType((base.type as ItemType) || 'reminder');
+    setCategory(base.category || 'Vida Pessoal');
+    setReminderColor(base.color || CATEGORY_COLORS[base.category || 'Vida Pessoal'] || COLOR_OPTIONS[0]);
     if (!Number.isNaN(d.getTime())) {
       setReminderDate(toDateInputValue(d));
       setReminderTime(`${pad(d.getHours())}:${pad(d.getMinutes())}`);
     }
-    if (r.endTime) {
-      const ed = new Date(r.endTime);
+    const endSource = r.endTime || base.endTime;
+    if (endSource) {
+      const ed = new Date(endSource);
       if (!Number.isNaN(ed.getTime())) setReminderEndTime(`${pad(ed.getHours())}:${pad(ed.getMinutes())}`);
       else setReminderEndTime('');
     } else {
@@ -166,6 +225,11 @@ export default function App(){
       if (!Number.isNaN(end.getTime())) setReminderEndTime(`${pad(end.getHours())}:${pad(end.getMinutes())}`);
       else setReminderEndTime('');
     }
+    const recType = (base.recurrenceType as RecurrenceType) || 'none';
+    setIsRecurring(recType === 'weekly');
+    const days = parseIsoDays(base.recurrenceDays);
+    setRecurrenceDays(days.length ? days : [isoDayOf(new Date(base.reminderTime))]);
+    setRecurrenceUntil(base.recurrenceUntil || '');
     setIsModalOpen(true);
   };
 
@@ -174,27 +238,82 @@ export default function App(){
     const trimmedTitle = title.trim();
     if(!trimmedTitle){ setStatus('error','O título é obrigatório.'); return; }
     if(!reminderDate || !reminderTime){ setStatus('error','Data e horário são obrigatórios.'); return; }
-    const payload = { title: trimmedTitle, description: description.trim(), reminderTime: `${reminderDate}T${reminderTime}:00`, endTime: reminderEndTime ? `${reminderDate}T${reminderEndTime}:00` : null, completed: editingId ? (reminders.find(r=>r.id===editingId)?.completed ?? false) : false, color: reminderColor, type: itemType, category };
+    const selectedDays = (recurrenceDays.length ? recurrenceDays : [isoDayOf(new Date(reminderDate + 'T00:00:00'))]).sort((a,b)=>a-b);
+    const payload: any = {
+      title: trimmedTitle,
+      description: description.trim(),
+      reminderTime: `${reminderDate}T${reminderTime}:00`,
+      endTime: reminderEndTime ? `${reminderDate}T${reminderEndTime}:00` : null,
+      completed: editingId ? (reminders.find(r=>r.id===editingId)?.completed ?? false) : false,
+      color: reminderColor,
+      type: itemType,
+      category,
+      recurrenceType: isRecurring ? 'weekly' : 'none',
+      recurrenceDays: isRecurring ? selectedDays.join(',') : null,
+      recurrenceUntil: isRecurring && recurrenceUntil ? recurrenceUntil : null,
+      excludedDates: editingId ? (reminders.find(r=>r.id===editingId)?.excludedDates ?? null) : null,
+    };
     setIsSaving(true);
     try{
       const isEdit = !!editingId;
       const response = await api(isEdit ? `/api/reminders/${editingId}` : '/api/reminders', { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
       if(!response.ok){ const msg = await response.text(); throw new Error(msg || `HTTP ${response.status}`); }
       await response.json();
-      setTitle(''); setDescription(''); setIsModalOpen(false); setEditingId(null); setStatus('ok', isEdit ? 'Item atualizado.' : (itemType==='event' ? 'Evento salvo no servidor.' : 'Lembrete salvo no servidor.'));
+      setTitle(''); setDescription(''); setIsModalOpen(false); setEditingId(null); setEditingOccurrenceDate(null);
+      setStatus('ok', isEdit ? 'Item atualizado.' : (itemType==='event' ? 'Evento salvo no servidor.' : 'Lembrete salvo no servidor.'));
       await fetchReminders(true);
     } catch(error){ const msg = error instanceof Error ? error.message : 'Falha ao salvar.'; setStatus('error', msg.includes('Sessão expirada') ? msg : 'Falha ao salvar no servidor. Nada foi marcado como salvo.'); }
     finally { setIsSaving(false); }
   };
 
-  const handleDelete = async (id?:number)=>{
-    if(!id) return; const previous = reminders; setReminders(prev=>prev.filter(r=>r.id!==id));
+  const skipOccurrence = async (r: DisplayItem) => {
+    const seriesId = r.seriesId ?? r.id;
+    const occDate = r.occurrenceDate || toDateInputValue(new Date(r.reminderTime));
+    if (!seriesId || !occDate) return;
+    const base = reminders.find(x => x.id === seriesId);
+    if (!base) return;
+    const set = new Set((base.excludedDates || '').split(',').map(s=>s.trim()).filter(Boolean));
+    set.add(occDate);
+    try {
+      const response = await api(`/api/reminders/${seriesId}`, { method:'PUT', body: JSON.stringify({ ...base, excludedDates: Array.from(set).sort().join(',') }) });
+      if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
+      await fetchReminders(true);
+      setIsModalOpen(false); setEditingId(null); setEditingOccurrenceDate(null);
+      setStatus('ok', 'Este dia foi removido da recorrência.');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Falha ao atualizar recorrência.';
+      setStatus('error', msg);
+    }
+  };
+
+  const handleDelete = async (item?: DisplayItem | number)=>{
+    if(item === undefined || item === null) return;
+    if (typeof item === 'object') {
+      if (item.isOccurrence && (item.seriesId ?? item.id)) { await skipOccurrence(item); return; }
+      const id = item.id; if(!id) return;
+      const previous = reminders; setReminders(prev=>prev.filter(r=>r.id!==id));
+      try{ const r = await api(`/api/reminders/${id}`, { method:'DELETE' }); if(!r.ok && r.status!==204) throw new Error(`HTTP ${r.status}`); setStatus('ok','Item removido.'); }
+      catch(error){ setReminders(previous); const msg = error instanceof Error ? error.message : ''; setStatus('error', msg.includes('Sessão expirada') ? msg : 'Não foi possível remover no servidor. A lista foi restaurada.'); }
+      return;
+    }
+    const id = item;
+    const previous = reminders; setReminders(prev=>prev.filter(r=>r.id!==id));
     try{ const r = await api(`/api/reminders/${id}`, { method:'DELETE' }); if(!r.ok && r.status!==204) throw new Error(`HTTP ${r.status}`); setStatus('ok','Item removido.'); }
     catch(error){ setReminders(previous); const msg = error instanceof Error ? error.message : ''; setStatus('error', msg.includes('Sessão expirada') ? msg : 'Não foi possível remover no servidor. A lista foi restaurada.'); }
   };
 
-  const toggleComplete = async (id?:number)=>{
-    if(!id) return; const current = reminders.find(r=>r.id===id); if(!current) return; const nextCompleted = !current.completed;
+  const toggleComplete = async (item?: DisplayItem | number)=>{
+    if(item === undefined || item === null) return;
+    const obj = typeof item === 'object' ? item : reminders.find(r=>r.id===item);
+    const id = typeof item === 'object' ? (item.seriesId ?? item.id) : item;
+    if(!id) return;
+    const current = reminders.find(r=>r.id===id); if(!current) return;
+    // recurring occurrence: "concluir" hides only this day
+    if (typeof item === 'object' && item.isOccurrence && item.occurrenceDate) {
+      await skipOccurrence({ ...current, seriesId: id, occurrenceDate: item.occurrenceDate, isOccurrence: true });
+      return;
+    }
+    const nextCompleted = !current.completed;
     setReminders(prev=>prev.map(r=>r.id===id?{...r,completed:nextCompleted}:r));
     try{
       const r = await api(`/api/reminders/${id}/complete`, { method:'PATCH', body: JSON.stringify({completed: nextCompleted}) });
@@ -203,11 +322,18 @@ export default function App(){
     } catch(error){ setReminders(prev=>prev.map(r=>r.id===id?{...r,completed:!nextCompleted}:r)); const msg = error instanceof Error ? error.message : ''; setStatus('error', msg.includes('Sessão expirada') ? msg : 'Não foi possível atualizar no servidor.'); }
   };
 
-  const remindersForDay = (date:Date)=> reminders.filter(r=>{ const d=new Date(r.reminderTime); return !Number.isNaN(d.getTime()) && sameDay(d,date); }).sort((a,b)=>a.reminderTime.localeCompare(b.reminderTime));
+  const remindersForDay = (date:Date): DisplayItem[] => remindersForDate(reminders, date);
   const selectedDayReminders = useMemo(()=>remindersForDay(selectedDate), [reminders,selectedDate]);
   const weekDays = useMemo(()=>{ const start=startOfWeek(weekAnchor); return Array.from({length:7},(_,i)=>addDays(start,i)); },[weekAnchor]);
   const monthGrid = useMemo(()=>{ const first=new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(),1); const start=startOfWeek(first); return Array.from({length:42},(_,i)=>addDays(start,i)); },[calendarMonth]);
-  const upcoming = useMemo(()=>[...reminders].filter(r=>!r.completed).sort((a,b)=>a.reminderTime.localeCompare(b.reminderTime)).slice(0,8),[reminders]);
+  const upcoming = useMemo(() => {
+    const out: DisplayItem[] = [];
+    const now = new Date(); now.setHours(0,0,0,0);
+    for (let i=0;i<30;i++){ const d=addDays(now,i); for(const r of remindersForDate(reminders,d)){ if(!r.completed) out.push(r); } }
+    const seen = new Set<string>();
+    return out.filter(r=>{ const k=(r.seriesId??r.id)+'|'+r.reminderTime; if(seen.has(k)) return false; seen.add(k); return true; })
+      .sort((a,b)=>new Date(a.reminderTime).getTime()-new Date(b.reminderTime).getTime()).slice(0,8);
+  }, [reminders]);
   const completedCount = reminders.filter(r=>r.completed).length;
   const searchResults = useMemo(()=>{ const q=searchQuery.trim().toLowerCase(); if(!q) return []; return reminders.filter(r => (r.title||'').toLowerCase().includes(q) || (r.description||'').toLowerCase().includes(q) || (r.category||'').toLowerCase().includes(q) || (r.type||'').toLowerCase().includes(q)).slice(0,8); },[searchQuery,reminders]);
   const notificationItems = useMemo(()=>{ const now=new Date(); return upcoming.filter(r=> new Date(r.reminderTime).getTime() >= now.getTime() - 24*60*60*1000).slice(0,8); },[upcoming]);
@@ -220,7 +346,7 @@ export default function App(){
           <Sparkles className="w-6 h-6 text-[#A78BFA]" />
         </div>
         <h1 className="text-white font-semibold tracking-[0.25em] mt-5">LUMI</h1>
-        <p className="text-xs text-purple-300/70 mt-2">Carregando seu espa?o...</p>
+        <p className="text-xs text-purple-300/70 mt-2">Carregando seu espaço...</p>
       </div>
     );
   }
@@ -589,10 +715,10 @@ export default function App(){
                           {selectedDayReminders.length === 0 ? <p className="text-sm text-gray-500 py-6 text-center">Nada neste dia.</p> : selectedDayReminders.map(r => (
                             <div key={r.id ?? r.title+r.reminderTime} className="p-3 rounded-xl border flex items-start justify-between gap-3" style={{ borderColor: hexToRgba(r.color || '#792BFF',0.35), backgroundColor: hexToRgba(r.color || '#792BFF',0.1) }}>
                               <div className="min-w-0">
-                                <p className="text-sm text-white truncate">{r.title}</p>
+                                <p className="text-sm text-white truncate">{r.title} {r.recurrenceType==='weekly' && <span className="ml-1 text-[10px] text-purple-300/80">↻</span>}</p>
                                 <p className="text-xs text-gray-400">{formatTime(r.reminderTime)} ? {(r.category||'Geral')} ? {r.type==='event'?'Evento':'Lembrete'}</p>
                               </div>
-                              <button onClick={() => void handleDelete(r.id)} className="text-gray-400 hover:text-red-300 p-1"><Trash2 className="w-4 h-4" /></button>
+                              <button onClick={() => void handleDelete(r)} className="text-gray-400 hover:text-red-300 p-1"><Trash2 className="w-4 h-4" /></button>
                             </div>
                           ))}
                         </div>
@@ -620,7 +746,7 @@ export default function App(){
                 {reminders.length === 0 ? <p className="text-sm text-gray-500 py-10 text-center">Nenhum item ainda.</p> : reminders.map((r) => (
                   <div key={r.id ?? r.title+r.reminderTime} className="p-4 rounded-2xl bg-[#0D1526]/70 border border-white/6 flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
-                      <input type="checkbox" checked={!!r.completed} onChange={() => void toggleComplete(r.id)} className="mt-1 w-4 h-4 accent-[#792BFF]" />
+                      <input type="checkbox" checked={!!r.completed} onChange={() => void toggleComplete(r as any)} className="mt-1 w-4 h-4 accent-[#792BFF]" />
                       <span className="w-2.5 h-2.5 rounded-full mt-1.5" style={{ backgroundColor: r.color || '#792BFF' }} />
                       <div className="min-w-0">
                         <p className={`text-sm font-medium ${r.completed ? 'line-through text-gray-500' : 'text-white'}`}>{r.title}</p>
@@ -628,7 +754,7 @@ export default function App(){
                         {r.description ? <p className="text-xs text-gray-500 mt-1 truncate">{r.description}</p> : null}
                       </div>
                     </div>
-                    <button onClick={() => void handleDelete(r.id)} className="text-gray-500 hover:text-red-300 p-1"><Trash2 className="w-4 h-4" /></button>
+                    <button onClick={() => void handleDelete(r)} className="text-gray-500 hover:text-red-300 p-1"><Trash2 className="w-4 h-4" /></button>
                   </div>
                 ))}
               </div>
@@ -717,7 +843,7 @@ export default function App(){
 
             <form onSubmit={handleCreateReminder} className="space-y-4">
               <div>
-                <label className="text-[11px] text-gray-400 font-medium block mb-1.5">T?tulo</label>
+                <label className="text-[11px] text-gray-400 font-medium block mb-1.5">Título</label>
                 <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} required placeholder={itemType==='event' ? 'Ex: Festa na igreja' : 'Ex: Estudar para a prova'} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3.5 py-3 text-sm text-gray-100 focus:outline-none focus:border-[#792BFF]" />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -750,13 +876,46 @@ export default function App(){
                   </div>
                 </div>
               </div>
+
+              <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 space-y-3">
+                <label className="flex items-center gap-2 text-sm text-gray-200 cursor-pointer">
+                  <input type="checkbox" checked={isRecurring} onChange={(e)=>{ const v=e.target.checked; setIsRecurring(v); if(v && recurrenceDays.length===0){ const d=new Date(reminderDate+'T00:00:00'); setRecurrenceDays([isoDayOf(isNaN(d.getTime())?new Date():d)]);} }} className="accent-[#792BFF]" />
+                  Repetir toda semana
+                </label>
+                {isRecurring && (
+                  <>
+                    <div>
+                      <p className="text-[11px] text-gray-400 font-medium mb-2">Dias da semana</p>
+                      <div className="flex flex-wrap gap-2">
+                        {WEEK_DAYS.map(d => {
+                          const active = recurrenceDays.includes(d.iso);
+                          return (
+                            <button key={d.iso} type="button" onClick={() => setRecurrenceDays(prev => prev.includes(d.iso) ? prev.filter(x=>x!==d.iso) : [...prev, d.iso].sort((a,b)=>a-b))} className={`w-9 h-9 rounded-lg text-xs font-medium border transition ${active ? 'bg-[#792BFF] border-[#792BFF] text-white' : 'bg-[#0D1526] border-white/10 text-gray-400 hover:text-white'}`} title={d.name}>{d.label}</button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-gray-500 mt-2">Aparece toda semana nesses dias. Você pode pular só um dia quando quiser.</p>
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-gray-400 font-medium block mb-1.5">Repetir até (opcional)</label>
+                      <input type="date" value={recurrenceUntil} onChange={(e)=>setRecurrenceUntil(e.target.value)} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-gray-100 focus:outline-none focus:border-[#792BFF]" />
+                    </div>
+                  </>
+                )}
+                {editingOccurrenceDate && (
+                  <p className="text-[11px] text-amber-200/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-2">Você abriu uma ocorrência da série ({editingOccurrenceDate}). "Salvar alterações" atualiza a série inteira; use "Pular este dia" para remover só este dia.</p>
+                )}
+              </div>
               <div>
                 <label className="text-[11px] text-gray-400 font-medium block mb-1.5">Descrição</label>
                 <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="Detalhes..." className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3.5 py-3 text-sm text-gray-100 focus:outline-none focus:border-[#792BFF] resize-none" />
               </div>
-              <div className="flex gap-3 pt-1">
+              <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                {editingOccurrenceDate && editingId && (
+                  <button type="button" onClick={() => { const base = reminders.find(r=>r.id===editingId); if (base) void skipOccurrence({ ...base, seriesId: editingId, occurrenceDate: editingOccurrenceDate, isOccurrence: true, reminderTime: base.reminderTime }); }} className="sm:flex-none px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-200 font-medium text-sm hover:bg-amber-500/15">Pular este dia</button>
+                )}
                 <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 py-3 rounded-xl bg-white/[0.04] text-gray-300 font-medium text-sm hover:bg-white/[0.07]">Cancelar</button>
-                <button type="submit" disabled={isSaving} className="flex-1 py-3 rounded-xl bg-[#792BFF] text-white font-medium text-sm hover:bg-[#6a22e6] shadow-[0_10px_24px_rgba(121,43,255,0.25)] disabled:opacity-60">{isSaving ? 'Salvando...' : (editingId ? 'Salvar altera??es' : (itemType === 'event' ? 'Criar evento' : 'Criar lembrete'))}</button>
+                <button type="submit" disabled={isSaving} className="flex-1 py-3 rounded-xl bg-[#792BFF] text-white font-medium text-sm hover:bg-[#6a22e6] shadow-[0_10px_24px_rgba(121,43,255,0.25)] disabled:opacity-60">{isSaving ? 'Salvando...' : (editingId ? 'Salvar alterações' : (itemType === 'event' ? 'Criar evento' : 'Criar lembrete'))}</button>
               </div>
             </form>
           </div>
