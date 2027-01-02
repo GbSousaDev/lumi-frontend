@@ -27,6 +27,7 @@ interface Reminder { id?: number; title: string; description: string; reminderTi
 type DisplayItem = Reminder & { occurrenceDate?: string; isOccurrence?: boolean; seriesId?: number; };
 interface Project { id?: number; name: string; description?: string | null; color?: string | null; status?: string; tasksCount?: number; completedCount?: number; progress?: number; }
 interface TaskItem { id?: number; title: string; description?: string; completed: boolean; dueDate?: string | null; priority?: 'low'|'medium'|'high'; category?: string | null; color?: string | null; projectId?: number | null; }
+interface GoalItem { id?: number; title: string; description?: string; targetValue?: number | null; currentValue?: number; unit?: string | null; deadline?: string | null; color?: string | null; completed: boolean; }
 interface AuthUser { id: string; email: string; name: string; }
 interface AuthResponse { token: string; user: AuthUser; }
 
@@ -171,6 +172,18 @@ export default function App(){
   const [projectColor,setProjectColor]=useState(COLOR_OPTIONS[1]);
   const [editingProjectId,setEditingProjectId]=useState<number|null>(null);
 
+  // Goals (CRUD real)
+  const [goals,setGoals]=useState<GoalItem[]>([]);
+  const [isLoadingGoals,setIsLoadingGoals]=useState(false);
+  const [goalTitle,setGoalTitle]=useState('');
+  const [goalDescription,setGoalDescription]=useState('');
+  const [goalTargetValue,setGoalTargetValue]=useState('');
+  const [goalCurrentValue,setGoalCurrentValue]=useState('0');
+  const [goalUnit,setGoalUnit]=useState('');
+  const [goalDeadline,setGoalDeadline]=useState('');
+  const [goalColor,setGoalColor]=useState(COLOR_OPTIONS[2]);
+  const [editingGoalId,setEditingGoalId]=useState<number|null>(null);
+
   // projects loaded from API
 
   const api = async (path:string, init:RequestInit={}) => {
@@ -193,7 +206,7 @@ export default function App(){
   const changeTab = (tabId:TabId)=>{ setActiveTab(tabId); window.location.hash = tabId; setMobileNavOpen(false); };
   const setStatus = (kind:'ok'|'error'|'info', message:string|null)=>{ setStatusKind(kind); setStatusMessage(message); };
   const saveSession = (nextToken:string,nextUser:AuthUser)=>{ localStorage.setItem('lumi_token',nextToken); localStorage.setItem('lumi_user',JSON.stringify(nextUser)); setToken(nextToken); setUser(nextUser); };
-  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setProjects([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
+  const logout = ()=>{ localStorage.removeItem('lumi_token'); localStorage.removeItem('lumi_user'); setToken(null); setUser(null); setReminders([]); setTasks([]); setProjects([]); setGoals([]); setIsCloudConnected(false); setStatus('info','Você saiu da conta.'); };
 
   const fetchNotionStatus = async ()=>{ try{ const r=await fetch(`${normalizeApiUrl(apiUrl)}/api/integrations/notion/status`); if(!r.ok) return; const d=await r.json(); setNotionStatus({configured: !!d.configured, message:String(d.message||'')}); } catch { /* optional */ } };
 
@@ -221,6 +234,19 @@ export default function App(){
     } catch(error){
       if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar projetos.'; setStatus('error', msg); }
     } finally { if(!silent) setIsLoadingProjects(false); }
+  };
+
+  const fetchGoals = async (silent=false)=>{
+    if(!token){ setGoals([]); setIsLoadingGoals(false); return; }
+    if(!silent) setIsLoadingGoals(true);
+    try{
+      const r = await api('/api/goals');
+      if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      setGoals(Array.isArray(data)?data:[]);
+    } catch(error){
+      if(!silent) { const msg = error instanceof Error ? error.message : 'Erro ao carregar metas.'; setStatus('error', msg); }
+    } finally { if(!silent) setIsLoadingGoals(false); }
   };
   const syncNotionNow = async ()=>{
     if(!token){ setStatus('error','Faça login para sincronizar com o Notion.'); return; }
@@ -250,6 +276,7 @@ export default function App(){
       void fetchNotionStatus();
       void fetchTasks(true);
       void fetchProjects(true);
+      void fetchGoals(true);
     } catch(error){
       const msg = error instanceof Error ? error.message : 'Erro ao conectar.';
       setIsCloudConnected(false);
@@ -259,7 +286,7 @@ export default function App(){
   };
 
   useEffect(()=>{ void fetchNotionStatus(); },[apiUrl]);
-  useEffect(()=>{ if(!token) { setTasks([]); setProjects([]); return; } void fetchReminders(); void fetchTasks(); void fetchProjects(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
+  useEffect(()=>{ if(!token) { setTasks([]); setProjects([]); setGoals([]); return; } void fetchReminders(); void fetchTasks(); void fetchProjects(); void fetchGoals(); const i=setInterval(()=>{ void fetchReminders(true); },15000); return ()=>clearInterval(i); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[apiUrl,token]);
   useEffect(()=>{ const validate=async()=>{ if(!token) return; try{ const r=await api('/api/auth/me'); if(!r.ok) throw new Error('unauthorized'); const me=(await r.json()) as AuthUser; setUser(me); localStorage.setItem('lumi_user', JSON.stringify(me)); } catch { /* api() handles 401 */ } }; void validate(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ },[]);
 
   const notifyNow = async (titleText: string, body: string) => {
@@ -376,6 +403,45 @@ export default function App(){
       if (editingProjectId === p.id) resetProjectForm();
       await fetchProjects(true); await fetchTasks(true);
     } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao excluir projeto.'); }
+  };
+
+  const resetGoalForm = () => { setEditingGoalId(null); setGoalTitle(''); setGoalDescription(''); setGoalTargetValue(''); setGoalCurrentValue('0'); setGoalUnit(''); setGoalDeadline(''); setGoalColor(COLOR_OPTIONS[2]); };
+  const openEditGoal = (g: GoalItem) => { setEditingGoalId(g.id ?? null); setGoalTitle(g.title || ''); setGoalDescription(g.description || ''); setGoalTargetValue(g.targetValue != null ? String(g.targetValue) : ''); setGoalCurrentValue(String(g.currentValue ?? 0)); setGoalUnit(g.unit || ''); setGoalDeadline(g.deadline || ''); setGoalColor(g.color || COLOR_OPTIONS[2]); };
+  const saveGoal = async () => {
+    if (!goalTitle.trim()) { setStatus('error','Informe o título da meta.'); return; }
+    if (!token) { setStatus('error','Faça login para salvar metas.'); return; }
+    const targetValue = goalTargetValue.trim() === '' ? null : Number(goalTargetValue);
+    const currentValue = goalCurrentValue.trim() === '' ? 0 : Number(goalCurrentValue);
+    if ((targetValue != null && Number.isNaN(targetValue)) || Number.isNaN(currentValue)) { setStatus('error','Valores numéricos inválidos na meta.'); return; }
+    const payload = { title: goalTitle.trim(), description: goalDescription.trim() || null, targetValue, currentValue, unit: goalUnit.trim() || null, deadline: goalDeadline || null, color: goalColor, completed: editingGoalId ? (goals.find(x=>x.id===editingGoalId)?.completed ?? false) : false };
+    try {
+      const isEdit = !!editingGoalId;
+      const r = await api(isEdit ? `/api/goals/${editingGoalId}` : '/api/goals', { method: isEdit ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+      const d = await r.json().catch(()=> ({}));
+      if (!r.ok) throw new Error(String((d && d.message) || `HTTP ${r.status}`));
+      setStatus('ok', isEdit ? 'Meta atualizada.' : 'Meta criada.');
+      resetGoalForm();
+      await fetchGoals(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao salvar meta.'); }
+  };
+  const toggleGoalComplete = async (g: GoalItem) => {
+    if (!g.id) return;
+    try {
+      const r = await api(`/api/goals/${g.id}/complete`, { method:'PATCH', body: JSON.stringify({ completed: !g.completed }) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await fetchGoals(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao atualizar meta.'); }
+  };
+  const deleteGoal = async (g: GoalItem) => {
+    if (!g.id) return;
+    if (!confirm('Excluir esta meta?')) return;
+    try {
+      const r = await api(`/api/goals/${g.id}`, { method:'DELETE' });
+      if (!r.ok && r.status !== 204) throw new Error(`HTTP ${r.status}`);
+      setStatus('ok','Meta excluída.');
+      if (editingGoalId === g.id) resetGoalForm();
+      await fetchGoals(true);
+    } catch (e) { setStatus('error', e instanceof Error ? e.message : 'Erro ao excluir meta.'); }
   };
   const handleAuth = async (e:React.FormEvent)=>{
     e.preventDefault(); setAuthError(null); setIsAuthLoading(true);
@@ -1153,10 +1219,97 @@ export default function App(){
           )}
 
           {activeTab === 'metas' && (
-            <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-10 text-center max-w-2xl">
-              <Target className="w-10 h-10 text-[#A78BFA] mx-auto mb-4" />
-              <h3 className="text-xl font-semibold text-white mb-2">Metas em breve</h3>
-              <p className="text-sm text-gray-400">Aqui voc? vai acompanhar metas com progresso real. Por enquanto, seus lembretes e eventos já ficam salvos por conta.</p>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.18em] text-purple-300/70 mb-2">Metas</p>
+                  <h3 className="text-2xl font-semibold text-white">Metas (CRUD real)</h3>
+                  <p className="text-sm text-gray-400 mt-1">Acompanhe progresso real por meta (salvo na sua conta).</p>
+                </div>
+                <button onClick={resetGoalForm} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-white/10 bg-white/[0.03] text-white text-sm font-medium">Nova meta</button>
+              </div>
+
+              <div className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-4 sm:p-5 space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Título *</span>
+                    <input value={goalTitle} onChange={(e)=>setGoalTitle(e.target.value)} placeholder="Ex.: Ler 12 livros" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Prazo</span>
+                    <input type="date" value={goalDeadline} onChange={(e)=>setGoalDeadline(e.target.value)} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                </div>
+                <label className="block">
+                  <span className="text-xs text-gray-400 mb-1 block">Descrição</span>
+                  <textarea value={goalDescription} onChange={(e)=>setGoalDescription(e.target.value)} rows={2} placeholder="Detalhes (opcional)" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40 resize-none" />
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Valor atual</span>
+                    <input type="number" value={goalCurrentValue} onChange={(e)=>setGoalCurrentValue(e.target.value)} className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Meta (alvo)</span>
+                    <input type="number" value={goalTargetValue} onChange={(e)=>setGoalTargetValue(e.target.value)} placeholder="Ex.: 12" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Unidade</span>
+                    <input value={goalUnit} onChange={(e)=>setGoalUnit(e.target.value)} placeholder="livros, kg, %" className="w-full bg-[#0D1526] border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-purple-400/40" />
+                  </label>
+                  <label className="block">
+                    <span className="text-xs text-gray-400 mb-1 block">Cor</span>
+                    <div className="flex gap-2 flex-wrap pt-1">
+                      {COLOR_OPTIONS.map(c => (
+                        <button key={c} type="button" onClick={()=>setGoalColor(c)} className={`w-7 h-7 rounded-full border ${goalColor===c ? 'border-white scale-110' : 'border-white/10'}`} style={{backgroundColor:c}} />
+                      ))}
+                    </div>
+                  </label>
+                </div>
+                <div className="flex gap-2 flex-wrap">
+                  <button onClick={()=>void saveGoal()} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#792BFF] hover:bg-[#6a22e6] text-white text-sm font-medium"><Plus className="w-4 h-4" /> {editingGoalId ? 'Salvar meta' : 'Criar meta'}</button>
+                  {editingGoalId && <button onClick={resetGoalForm} className="px-4 py-2.5 rounded-xl border border-white/10 text-sm text-gray-300 hover:text-white">Cancelar edição</button>}
+                </div>
+              </div>
+
+              {isLoadingGoals ? <p className="text-sm text-gray-500 py-8 text-center">Carregando metas...</p> : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {goals.map((g) => {
+                    const target = g.targetValue ?? null;
+                    const current = g.currentValue ?? 0;
+                    const pct = target && target > 0 ? Math.max(0, Math.min(100, Math.round((current * 100) / target))) : (g.completed ? 100 : 0);
+                    return (
+                      <div key={g.id ?? g.title} className="bg-[#121A2B]/85 border border-white/8 rounded-3xl p-5">
+                        <div className="flex items-start justify-between gap-3 mb-3">
+                          <div className="min-w-0 flex items-start gap-3">
+                            <input type="checkbox" checked={!!g.completed} onChange={() => void toggleGoalComplete(g)} className="mt-1 w-4 h-4 accent-[#792BFF]" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: g.color || '#792BFF' }} /><h4 className={`font-semibold truncate ${g.completed ? 'line-through text-gray-500' : 'text-white'}`}>{g.title}</h4></div>
+                              {g.description ? <p className="text-xs text-gray-400 mt-1 line-clamp-2">{g.description}</p> : null}
+                              <p className="text-xs text-gray-500 mt-1">
+                                {target != null ? `${current} / ${target}${g.unit ? ` ${g.unit}` : ''}` : `${current}${g.unit ? ` ${g.unit}` : ''}`}
+                                {g.deadline ? ` • prazo ${new Date(g.deadline + 'T00:00:00').toLocaleDateString('pt-BR')}` : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button onClick={()=>openEditGoal(g)} className="text-gray-500 hover:text-white px-2 py-1 text-xs rounded-lg hover:bg-white/5">Editar</button>
+                            <button onClick={()=>void deleteGoal(g)} className="text-gray-500 hover:text-red-300 p-1" title="Excluir"><Trash2 className="w-4 h-4" /></button>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-xs text-gray-400">{g.completed ? 'Concluída' : 'Em progresso'}</span>
+                          <span className="text-sm text-gray-400">{pct}%</span>
+                        </div>
+                        <div className="h-2 rounded-full bg-white/6 overflow-hidden"><div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: g.color || '#792BFF' }} /></div>
+                      </div>
+                    );
+                  })}
+                  {goals.length === 0 && (
+                    <div className="md:col-span-2 bg-[#121A2B]/60 border border-white/8 rounded-3xl p-8 text-center text-sm text-gray-500">Nenhuma meta ainda. Crie sua primeira meta.</div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
