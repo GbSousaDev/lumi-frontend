@@ -564,7 +564,14 @@ export default function App(){
       if(!res.ok) throw new Error(String((data && (data.message || data.error)) || 'Falha na autenticação.'));
       const auth = data as AuthResponse;
       saveSession(auth.token, auth.user); setAuthPassword(''); setStatus('ok', authMode==='register' ? 'Conta criada com sucesso.' : 'Login realizado com sucesso.');
-    } catch(error){ setAuthError(error instanceof Error ? error.message : 'Falha na autenticação.'); }
+    } catch(error){
+      const msg = error instanceof Error ? error.message : 'Falha na autenticação.';
+      if (msg.toLowerCase().includes('failed to fetch')) {
+        setAuthError('Não foi possível conectar à API. Verifique se o backend está online e se a URL da API/CORS está correta.');
+      } else {
+        setAuthError(msg);
+      }
+    }
     finally { setIsAuthLoading(false); }
   };
 
